@@ -314,10 +314,6 @@ export default function HomePage() {
         return;
       }
 
-      const isInvoice = type === 'invoice' || String(report.id).startsWith('pqs-');
-      const newPassword = isInvoice ? '' : newId.slice(-4);
-
-      // Deep clone data and update the ID fields
       const duplicatedData = JSON.parse(JSON.stringify(original.data || {}));
       if (duplicatedData.formData) {
         if (duplicatedData.formData.reportNo !== undefined) {
@@ -338,7 +334,7 @@ export default function HomePage() {
 
       const { error: insertErr } = await supabase.from('receipts').insert({
         id: newId,
-        password: newPassword,
+        password: '',
         data: duplicatedData,
         created_at: new Date().toISOString()
       });
@@ -347,11 +343,7 @@ export default function HomePage() {
         toast.error(`Failed to duplicate: ${insertErr.message}`, { id: toastId });
       } else {
         queryClient.invalidateQueries({ queryKey: ['recentReports'] });
-        if (isInvoice) {
-          toast.success(`Duplicated as ${newId}!`, { id: toastId });
-        } else {
-          toast.success(`Duplicated as ${newId}! (Password: ${newPassword})`, { id: toastId });
-        }
+        toast.success(`Duplicated as ${newId}!`, { id: toastId });
       }
     } catch (err: unknown) {
       console.error(err);
@@ -729,9 +721,6 @@ export default function HomePage() {
                         <h4 className="text-xs font-semibold text-gray-800 line-clamp-1">{report.applicant || 'No applicant name'}</h4>
                         <div className="flex items-center gap-3 mt-1 text-[11px] text-gray-500">
                           <span>📅 {report.date}</span>
-                          {report.password && report.password !== '-' && (
-                            <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-gray-600">🔑 {report.password}</span>
-                          )}
                         </div>
                       </div>
 
@@ -783,7 +772,6 @@ export default function HomePage() {
                       <th className="px-6 py-3 font-semibold">Applicant</th>
                       <th className="px-6 py-3 font-semibold">Status</th>
                       <th className="px-6 py-3 font-semibold">Date</th>
-                      <th className="px-6 py-3 font-semibold">Password</th>
                       <th className="px-6 py-3 font-semibold text-right">Action</th>
                     </tr>
                   </thead>
@@ -842,7 +830,6 @@ export default function HomePage() {
                           </div>
                         </td>
                         <td className="px-6 py-4 text-gray-500">{report.date}</td>
-                        <td className="px-6 py-4 text-gray-500 font-mono text-xs">{report.password || '-'}</td>
                         <td className="px-6 py-4 text-right">
                           <div className="flex items-center justify-end gap-3">
                             <button onClick={(e) => handleCopyReport(e, report)} disabled={isCopying === report.id} className="text-gray-400 hover:text-emerald-600 transition-colors disabled:opacity-50" title="Duplicate File"><Copy size={16} /></button>

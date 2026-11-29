@@ -204,7 +204,6 @@ async function buildOffscreenDocumentDOM(receipt: any): Promise<{ container: HTM
         sampleImages={sampleImages}
         extraPages={extraPages}
         seal={computedSeal}
-        password={receipt.password || undefined}
         isReadOnly={true}
       />
     );
@@ -341,7 +340,6 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
             const { blob } = await createDocumentPdf({
               pages: pageElements,
               filename: receipt.id,
-              password: receipt.password || undefined,
               type: type as any
             });
 

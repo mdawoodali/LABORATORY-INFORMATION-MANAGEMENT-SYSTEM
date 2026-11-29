@@ -12,7 +12,6 @@ interface SettingsModalProps {
 export default function SettingsModal({ onClose, brandSettings, setBrandSettings }: SettingsModalProps) {
   const [localSettings, setLocalSettings] = React.useState(brandSettings);
   const [autoBackup, setAutoBackup] = React.useState(true);
-  const [defaultPassword, setDefaultPassword] = React.useState('1234');
 
   React.useEffect(() => {
     const saved = localStorage.getItem('sr_settings');
@@ -21,7 +20,6 @@ export default function SettingsModal({ onClose, brandSettings, setBrandSettings
         const parsed = JSON.parse(saved);
          
         if (parsed.autoBackup !== undefined) setAutoBackup(parsed.autoBackup);
-        if (parsed.defaultPassword) setDefaultPassword(parsed.defaultPassword);
       } catch {}
     }
   }, []);
@@ -32,7 +30,7 @@ export default function SettingsModal({ onClose, brandSettings, setBrandSettings
     const updatedSettings = { ...localSettings, logoBase64: '' };
     setBrandSettings(updatedSettings);
     localStorage.setItem('sr_brand_settings', JSON.stringify(updatedSettings));
-    localStorage.setItem('sr_settings', JSON.stringify({ autoBackup, defaultPassword }));
+    localStorage.setItem('sr_settings', JSON.stringify({ autoBackup }));
     import('@/lib/sync').then(m => m.pushGlobalSettings());
     toast.success("Settings saved successfully!");
     onClose();
@@ -61,20 +59,6 @@ export default function SettingsModal({ onClose, brandSettings, setBrandSettings
               className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
             <p className="text-[11px] text-slate-500 mt-2">This text will appear in the footer copyright notice.</p>
-          </div>
-
-
-          {/* Default Password */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-2">Default PDF Lock Password</label>
-            <input 
-              type="text"
-              value={defaultPassword}
-              onChange={e => setDefaultPassword(e.target.value)}
-              placeholder="e.g. 1234"
-              className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-            />
-            <p className="text-[11px] text-slate-500 mt-2">This password is used to encrypt local PDFs during silent auto-backups.</p>
           </div>
 
           {/* Auto Backup Path */}

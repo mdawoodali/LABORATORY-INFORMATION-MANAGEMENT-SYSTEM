@@ -370,7 +370,7 @@ function LetterheadContent() {
         import('@/lib/supabase').then(({ supabase }) => {
           supabase.from('receipts').upsert({
             id: filename,
-            password: filename.slice(-4) || '1234',
+            password: '',
             data: { type: 'letterhead', formData: { applicant: 'Letterhead' }, pages: pagesData }
           }).then(({error}: any) => { if (error) console.error(error); });
         });

@@ -64,7 +64,6 @@ export default function ReportDocumentView({
           reportingDate={formData.reportDate || ''} 
           onReportingDateChange={onReportingDateChange}
           seal={seal} 
-          password={password} 
         />
         <div className="flex-1">
           <PageOneData data={formData} />
@@ -84,7 +83,6 @@ export default function ReportDocumentView({
             reportingDate={formData.reportDate || ''} 
             onReportingDateChange={onReportingDateChange}
             seal={seal} 
-            password={password} 
           />
           <div className="flex-1">
             <TestTable 
@@ -109,7 +107,6 @@ export default function ReportDocumentView({
             reportingDate={formData.reportDate || ''} 
             onReportingDateChange={onReportingDateChange}
             seal={seal} 
-            password={password} 
           />
           <div className="flex-1 flex flex-col px-10">
             <div className="flex-1 w-full relative">
@@ -144,7 +141,6 @@ export default function ReportDocumentView({
               reportingDate={formData.reportDate || ''} 
               onReportingDateChange={onReportingDateChange}
               seal={seal} 
-              password={password} 
             />
             <div className="flex-1 flex flex-col px-10 relative">
               {page.image && (

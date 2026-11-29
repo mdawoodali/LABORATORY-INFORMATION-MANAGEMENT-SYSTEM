@@ -58,7 +58,6 @@ function EditorContent() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
-  const [password, setPassword] = useState('');
   const initialStateRef = useRef<string>('');
   const allowNavigationRef = useRef(false);
   
@@ -140,9 +139,6 @@ function EditorContent() {
           sampleImages: loadedImages,
           extraPages: loadedExtra
         });
-      }
-      if (record?.password) {
-        setPassword(record.password);
       }
     } catch (e) {
       console.error('Failed to load report:', e);
@@ -262,15 +258,7 @@ function EditorContent() {
     }
   };
 
-  const handlePrint = async (password?: string, isSilent: boolean = false) => {
-    const isDefaultPassword = reportId && password === reportId.slice(-4);
-    const effectivePassword = (!password || isDefaultPassword) ? (formData.reportNo?.slice(-4) || '1234') : password;
-    
-    if (!effectivePassword && !isSilent) {
-      toast.error("Please enter a password to lock the PDF.");
-      return;
-    }
-
+  const handlePrint = async (isSilent: boolean = false) => {
     if (!isSilent) {
       // Bulletproof Auto-Save of all Dropdown options!
       const forceSaveOption = (key: string, val: string | undefined) => {
@@ -313,18 +301,17 @@ function EditorContent() {
     if (!isSilent) setIsGenerating(true);
 
     try {
-      // 1. Try to save to DB (Handle RLS gracefully based on settings)
-      // Force auto backup to always be enabled
+      // 1. Try to save to DB and offline cache
       const autoBackup = true;
       if (autoBackup && formData.reportNo) {
         extractAndSaveOptions(formData, 'report');
         const payload = { formData, tests, sampleImages, extraPages };
         import('@/utils/offlineCache').then(({ upsertReceiptCache }) => {
-          upsertReceiptCache({ id: formData.reportNo, password: effectivePassword, data: payload }).catch(() => {});
+          upsertReceiptCache({ id: formData.reportNo, password: '', data: payload }).catch(() => {});
         });
         if (formData.reportNo) supabase.from('receipts').upsert({
           id: formData.reportNo,
-          password: effectivePassword,
+          password: '',
           data: payload
         }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
       }
@@ -363,7 +350,6 @@ function EditorContent() {
         const { pdf, blob } = await createDocumentPdf({
           pages,
           filename: formData.reportNo,
-          password: effectivePassword,
           type: 'report'
         });
 
@@ -410,13 +396,9 @@ function EditorContent() {
     // Debounce auto-save by 3 seconds of inactivity
     const timer = setTimeout(async () => {
       try {
-        // Use explicitly set password, or default to last 4 digits of report number
-        const isDefaultPassword = reportId && password === reportId.slice(-4);
-        const reportPassword = (!password || isDefaultPassword) ? (formData.reportNo?.slice(-4) || '1234') : password;
-          
         if (formData.reportNo) supabase.from('receipts').upsert({
             id: formData.reportNo,
-            password: reportPassword,
+            password: '',
             data: { formData, tests, sampleImages, extraPages }
           }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
           
@@ -427,7 +409,7 @@ function EditorContent() {
     }, 3000);
 
     return () => clearTimeout(timer);
-  }, [isLoaded, formData, tests, extraPages, sampleImages, password]);
+  }, [isLoaded, formData, tests, extraPages, sampleImages]);
 
   const updateField = (field: keyof ReportFormData, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -588,20 +570,17 @@ function EditorContent() {
     setIsGenerating(true);
     const targetId = formData.reportNo || filename;
     try {
-      const isDefaultPassword = reportId && password === reportId.slice(-4);
-      const reportPassword = (!password || isDefaultPassword) ? (targetId?.slice(-4) || '1234') : password;
-      
       extractAndSaveOptions(formData, 'report');
       const payload = { formData, tests, sampleImages, extraPages };
       await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
-        upsertReceiptCache({ id: targetId, password: reportPassword, data: payload }).catch(() => {})
+        upsertReceiptCache({ id: targetId, password: '', data: payload }).catch(() => {})
       );
 
       try {
         const { supabase } = await import('@/lib/supabase');
         const { error: sbErr } = await supabase.from('receipts').upsert({
           id: targetId,
-          password: reportPassword,
+          password: '',
           data: payload
         });
         if (sbErr) console.warn("Supabase upsert warning:", sbErr);
@@ -615,7 +594,6 @@ function EditorContent() {
         const { blob: pdfBlob } = await createDocumentPdf({
           pages,
           filename: targetId,
-          password: reportPassword,
           type: 'report'
         });
 
@@ -680,13 +658,13 @@ function EditorContent() {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
         e.preventDefault();
-        handlePrint(password);
+        handlePrint();
         return;
       }
     };
     window.addEventListener('keydown', handleGlobalHotkeys);
     return () => window.removeEventListener('keydown', handleGlobalHotkeys);
-  }, [formData, password]);
+  }, [formData]);
 
   if (!isLoaded) {
     return <div className="flex h-screen items-center justify-center bg-slate-200 text-gray-500">Initializing editor...</div>;
@@ -759,8 +737,6 @@ function EditorContent() {
           brandSettings={brandSettings}
           extraPages={extraPages}
           setExtraPages={setExtraPages}
-          password={password}
-          setPassword={setPassword}
         />
       </div>
 
@@ -804,7 +780,6 @@ function EditorContent() {
             sampleImages={sampleImages}
             extraPages={extraPages}
             seal={seal}
-            password={(!password || (reportId && password === reportId.slice(-4))) ? (formData.reportNo?.slice(-4) || '1234') : password}
             onReportingDateChange={(date) => updateField('reportDate', date)}
             isReadOnly={isGenerating}
           />

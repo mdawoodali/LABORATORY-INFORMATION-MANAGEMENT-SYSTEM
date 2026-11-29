@@ -2,7 +2,6 @@ import React from 'react';
 import { Printer, Plus, Trash2, Image as ImageIcon, X, ArrowLeft, Save, Settings, ChevronDown } from 'lucide-react';
 import { ReportFormData, TestRow, migrateToDynamicFields, ExtraPage, is7ColumnReport, REPORT_STATUS_CONFIG, ReportStatus } from '@/types';
 import DropdownInput from './DropdownInput';
-import PasswordLock from './PasswordLock';
 
 interface ReportFormProps {
   formData: ReportFormData;
@@ -14,7 +13,7 @@ interface ReportFormProps {
   sampleImages: {id: string, src: string, name?: string}[];
   handleImageUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   removeImage: (id: string) => void;
-  handlePrint: (password?: string) => void;
+  handlePrint: () => void;
   onSaveTemplate?: () => void;
   onGoHome?: () => void;
   onOpenSettings?: () => void;
@@ -77,12 +76,10 @@ export default function ReportForm({
           )}
           <h2 className="font-bold text-lg tracking-wider flex-1 truncate">L.I.M.S</h2>
         </div>
-        
-        <PasswordLock value={password} onChange={setPassword} placeholderFallback={formData.reportNo?.slice(-4) || '1234'} />
 
         <div className="flex gap-2">
           <button 
-            onClick={() => handlePrint(password)}
+            onClick={() => handlePrint()}
             disabled={isGenerating}
             className={`flex-1 ${isGenerating ? 'bg-slate-500 cursor-not-allowed' : isSuccess ? 'bg-green-600 hover:bg-green-500' : 'bg-blue-600 hover:bg-blue-500'} text-white font-bold py-2 px-3 md:px-4 rounded shadow transition-all active:scale-95 flex items-center justify-center gap-2 text-sm`}
           >

@@ -141,7 +141,7 @@ export function injectSelectableTextLayer(
  * - Embeds selectable text coordinates for full highlight, search, and copy-paste support.
  */
 export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ pdf: any; blob: Blob }> {
-  const { pages, password } = options;
+  const { pages } = options;
   if (!pages || pages.length === 0) {
     throw new Error('No printable pages found.');
   }
@@ -155,14 +155,6 @@ export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ 
     unit: 'mm',
     format: 'a4'
   };
-
-  if (password) {
-    jsPdfOptions.encryption = {
-      userPassword: password,
-      ownerPassword: password,
-      userPermissions: ['print']
-    };
-  }
 
   const pdf = new jsPDF(jsPdfOptions);
   const pdfWidth = pdf.internal.pageSize.getWidth();

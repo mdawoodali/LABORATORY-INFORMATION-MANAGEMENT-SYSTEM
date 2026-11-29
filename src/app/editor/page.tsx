@@ -49,7 +49,6 @@ function EditorContent() {
   const [extraPages, setExtraPages] = useState<ExtraPage[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
-  const [password, setPassword] = useState('');
   const initialStateRef = useRef<string>('');
   const allowNavigationRef = useRef(false);
   
@@ -115,14 +114,12 @@ function EditorContent() {
     setIsGenerating(true);
     try {
       const targetId = formData.reportNo || filename;
-      const isDefaultPassword = reportId && password === reportId.slice(-4);
-      const reportPassword = (!password || isDefaultPassword) ? (targetId?.slice(-4) || '1234') : password;
       
       extractAndSaveOptions(formData, 'report');
       try {
         const { error: sbErr } = await supabase.from('receipts').upsert({
           id: targetId,
-          password: reportPassword,
+          password: '',
           data: { formData, tests, sampleImages, extraPages }
         });
         if (sbErr) console.warn("Supabase upsert warning:", sbErr);
@@ -136,7 +133,6 @@ function EditorContent() {
         const { blob: pdfBlob } = await createDocumentPdf({
           pages: pageElements,
           filename: targetId,
-          password: reportPassword,
           type: 'report'
         });
 
@@ -201,13 +197,13 @@ function EditorContent() {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
         e.preventDefault();
-        handlePrint(password);
+        handlePrint();
         return;
       }
     };
     window.addEventListener('keydown', handleGlobalHotkeys);
     return () => window.removeEventListener('keydown', handleGlobalHotkeys);
-  }, [formData, password]);
+  }, [formData]);
   
   // Undo/Redo state
   const [history, setHistory] = useState<string[]>([]);
@@ -377,30 +373,18 @@ function EditorContent() {
     }
   };
 
-  const handlePrint = async (password?: string, isSilent: boolean = false) => {
-    const isDefaultPassword = reportId && password === reportId.slice(-4);
-    const effectivePassword = (!password || isDefaultPassword) ? (formData.reportNo?.slice(-4) || '1234') : password;
-    
-    if (!effectivePassword && !isSilent) {
-      toast.error("Please enter a password to lock the PDF.");
-      return;
-    }
-    
+  const handlePrint = async (isSilent: boolean = false) => {
     if (!isSilent) setIsGenerating(true);
 
     try {
-      // 1. Try to save to DB (Handle RLS gracefully based on settings)
-      // Force auto backup to always be enabled
       const autoBackup = true;
       if (autoBackup) {
         extractAndSaveOptions(formData, 'report');
           supabase.from('receipts').upsert({
             id: formData.reportNo,
-            password: effectivePassword,
+            password: '',
             data: { formData, tests, sampleImages, extraPages }
           }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
-          
-        
       }
 
       // Wait a tick for isGenerating state to apply CSS class hiding handles
@@ -411,7 +395,6 @@ function EditorContent() {
       const { pdf, blob } = await createDocumentPdf({
         pages,
         filename: formData.reportNo,
-        password: effectivePassword,
         type: 'report'
       });
 
@@ -448,12 +431,9 @@ function EditorContent() {
     // Debounce auto-save by 3 seconds of inactivity
     const timer = setTimeout(async () => {
       try {
-        const isDefaultPassword = reportId && password === reportId.slice(-4);
-        const reportPassword = (!password || isDefaultPassword) ? (formData.reportNo?.slice(-4) || '1234') : password;
-          
         supabase.from('receipts').upsert({
             id: formData.reportNo,
-            password: reportPassword,
+            password: '',
             data: { formData, tests, sampleImages, extraPages }
           }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
           
@@ -613,8 +593,6 @@ function EditorContent() {
         brandSettings={brandSettings}
         extraPages={extraPages}
         setExtraPages={setExtraPages}
-        password={password}
-        setPassword={setPassword}
       />
 
       <div className={`flex-1 overflow-y-auto p-4 md:p-8 flex flex-col gap-4 md:gap-8 print:p-0 print:gap-0 print:overflow-visible items-center bg-gray-50 relative ${isGenerating ? 'is-generating-pdf' : ''}`}>

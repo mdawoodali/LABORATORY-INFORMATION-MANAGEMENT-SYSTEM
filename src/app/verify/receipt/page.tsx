@@ -5,18 +5,15 @@ import { supabase } from '@/lib/supabase';
 import { useSearchParams } from 'next/navigation';
 import { ReportFormData, TestRow, ExtraPage } from '@/types';
 import ReportDocumentView from '@/components/report/ReportDocumentView';
-import PQSLogoImage from '@/components/report/PQSLogoImage';
 import { generateDocumentSeal } from '@/utils/cryptoSeal';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
-import { ShieldCheck, Lock, ArrowRight, Download } from 'lucide-react';
+import { ShieldCheck, Download, FileWarning, RefreshCw } from 'lucide-react';
 
 function VerifyPage() {
   const searchParams = useSearchParams();
   const reportNo = searchParams.get('id') || '';
   const urlSeal = searchParams.get('seal') || '';
-  const urlPwd = searchParams.get('pwd') || searchParams.get('auth') || '';
 
-  const [password, setPassword] = useState(urlPwd);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
@@ -29,7 +26,7 @@ function VerifyPage() {
     extraPages?: ExtraPage[];
   } | null>(null);
 
-  const verifyWithPassword = async (pwdToTest: string) => {
+  const loadDocument = async () => {
     if (!reportNo) {
       setIsLoading(false);
       return;
@@ -41,22 +38,12 @@ function VerifyPage() {
     try {
       const { data, error: sbError } = await supabase
         .from('receipts')
-        .select('data, password')
+        .select('data')
         .eq('id', reportNo)
         .single();
 
       if (sbError || !data) {
         setError('Document not found in the database.');
-        setIsLoading(false);
-        return;
-      }
-
-      const isPasswordless = !data.password || data.password === '-' || data.data?.type === 'invoice';
-
-      if (!isPasswordless && data.password !== pwdToTest) {
-        if (pwdToTest) {
-          setError('Incorrect password. Please enter the valid document PIN.');
-        }
         setIsLoading(false);
         return;
       }
@@ -73,7 +60,7 @@ function VerifyPage() {
         ).then(c => setComputedSeal(c));
       }
     } catch {
-      setError('An error occurred during verification.');
+      setError('An error occurred while loading document verification.');
     } finally {
       setIsLoading(false);
     }
@@ -85,15 +72,9 @@ function VerifyPage() {
       : "Document Verification | PQS LIMS";
   }, [reportNo]);
 
-  // Auto-verify on mount if auth token/password is present or document is password-free
   useEffect(() => {
-    verifyWithPassword(urlPwd);
-  }, [reportNo, urlPwd]);
-
-  const handleVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await verifyWithPassword(password);
-  };
+    loadDocument();
+  }, [reportNo]);
 
   const handleSavePdf = async () => {
     setIsGeneratingPdf(true);
@@ -103,7 +84,6 @@ function VerifyPage() {
       const { pdf } = await createDocumentPdf({
         pages,
         filename: reportNo,
-        password: password || undefined,
         type: 'report'
       });
       pdf.save(`Report_${reportNo}.pdf`);
@@ -117,10 +97,10 @@ function VerifyPage() {
 
   if (isLoading && !receiptData) {
     return (
-      <div className="min-h-screen bg-slate-900 flex flex-col justify-center items-center font-sans text-white p-4">
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center font-sans text-gray-700 p-4">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-slate-300 text-sm font-semibold tracking-wide">
+          <div className="w-10 h-10 border-4 border-[#2b579a] border-t-transparent rounded-full animate-spin" />
+          <p className="text-gray-600 text-sm font-semibold tracking-wide">
             Verifying cryptographic authenticity...
           </p>
         </div>
@@ -212,7 +192,6 @@ function VerifyPage() {
             sampleImages={sampleImages}
             extraPages={extraPages}
             seal={activeSeal}
-            password={password}
             isReadOnly={true}
           />
         </MobileDocumentViewport>
@@ -223,60 +202,22 @@ function VerifyPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center font-sans text-gray-900 p-4">
-      <div className="w-full max-w-sm bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-gray-200">
-        <div className="flex justify-center mb-4">
-          <div className="w-16 h-16 rounded-2xl bg-slate-50 border border-gray-200 flex items-center justify-center p-2 shadow-sm">
-            <PQSLogoImage className="w-full h-full object-contain" />
-          </div>
+      <div className="w-full max-w-sm bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-gray-200 text-center">
+        <div className="w-14 h-14 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center mx-auto mb-4 text-red-600">
+          <FileWarning size={26} />
         </div>
-
-        <div className="text-center mb-6">
-          <h1 className="text-xl font-black text-gray-900 tracking-wide">Document Verification</h1>
-          <p className="text-gray-500 text-xs mt-1">
-            Report <span className="font-mono text-[#2b579a] font-bold">#{reportNo || 'Unknown'}</span> is protected with security encryption.
-          </p>
-        </div>
-
-        <form onSubmit={handleVerify} className="flex flex-col gap-4">
-          <div>
-            <label className="text-[11px] uppercase tracking-wider font-bold text-gray-700 mb-1.5 flex items-center gap-1.5">
-              <Lock size={12} className="text-[#2b579a]" />
-              <span>Security PIN / Password</span>
-            </label>
-            <input
-              type="password"
-              inputMode="text"
-              autoFocus
-              className="w-full bg-slate-50 border border-gray-300 rounded-xl px-4 py-3.5 text-gray-900 text-base focus:bg-white focus:outline-none focus:border-[#2b579a] focus:ring-2 focus:ring-[#2b579a]/20 transition-all font-mono"
-              placeholder="Enter document PIN"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
-
-          {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-3 font-medium">
-              {error}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full bg-[#2b579a] hover:bg-[#1e4178] active:bg-[#16335f] disabled:opacity-50 text-white font-bold py-3.5 rounded-xl shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 text-sm mt-1 cursor-pointer"
-          >
-            {isLoading ? (
-              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-            ) : (
-              <>
-                <span>Unlock & Verify</span>
-                <ArrowRight size={16} />
-              </>
-            )}
-          </button>
-        </form>
-
+        <h1 className="text-xl font-black text-gray-900 tracking-wide">Verification Unavailable</h1>
+        <p className="text-gray-500 text-xs mt-2 leading-relaxed">
+          {error || `Unable to retrieve document #${reportNo || 'Unknown'}. Please check the QR code or try again.`}
+        </p>
+        <button
+          type="button"
+          onClick={loadDocument}
+          className="mt-6 w-full bg-[#2b579a] hover:bg-[#1e4178] text-white font-bold py-3 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-sm cursor-pointer"
+        >
+          <RefreshCw size={15} />
+          <span>Retry Verification</span>
+        </button>
         <div className="mt-6 pt-4 border-t border-gray-100 text-center">
           <span className="text-[10px] text-gray-400 uppercase tracking-widest font-semibold">
             Precision Quality Services • ISO 17025

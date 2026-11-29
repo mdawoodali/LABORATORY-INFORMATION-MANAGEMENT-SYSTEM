@@ -68,28 +68,8 @@ export default function SettingsPage() {
         await ensureBackupFolder(settings.backupLocation);
       }
     }
-    
-    // Sync the new default password to all existing cloud receipts
-    if (settings.defaultPassword) {
-      try {
-        const { error } = await supabase
-          .from('receipts')
-          .update({ password: settings.defaultPassword })
-          .neq('id', 'dummy_id');
-          
-        if (error) {
-          console.error("Failed to sync passwords:", error);
-          toast.error("Settings saved locally, but failed to update existing cloud passwords.");
-        } else {
-          toast.success("Settings saved and all cloud passwords updated!");
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    } else {
-      toast.success("Settings saved successfully!");
-    }
 
+    toast.success("Settings saved successfully!");
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -202,24 +182,6 @@ export default function SettingsPage() {
                 onChange={e => setSettings(s => ({ ...s, companyName: e.target.value }))}
                 className="w-full border border-gray-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-[#2b579a] outline-none transition-all"
               />
-            </div>
-            <div>
-              <label className="block text-xs font-bold uppercase text-gray-500 mb-2">Default PDF Password</label>
-              <div className="relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  value={settings.defaultPassword}
-                  onChange={e => setSettings(s => ({ ...s, defaultPassword: e.target.value }))}
-                  className="w-full border border-gray-300 rounded-lg p-3 pr-12 text-sm font-mono focus:ring-2 focus:ring-[#2b579a] outline-none transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
             </div>
 
               {/* Signature Photo Picker */}

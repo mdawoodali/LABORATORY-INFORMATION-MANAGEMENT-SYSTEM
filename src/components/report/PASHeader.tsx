@@ -24,12 +24,10 @@ export default function PASHeader({
   reportNo,
   reportingDate,
   onReportingDateChange,
-  seal,
-  password
+  seal
 }: PASHeaderProps) {
-  const pwdParam = password ? `&pwd=${encodeURIComponent(password)}` : '';
   const sealParam = seal ? `&seal=${seal}` : '';
-  const verifyUrl = `https://limsreportgenerator.vercel.app/verify/receipt?id=${reportNo}${sealParam}${pwdParam}`;
+  const verifyUrl = `https://limsreportgenerator.vercel.app/verify/receipt?id=${reportNo}${sealParam}`;
 
   return (
     <div className="flex justify-between items-start mb-6 border-b-2 border-gray-800 pb-4 px-10 pt-6">
