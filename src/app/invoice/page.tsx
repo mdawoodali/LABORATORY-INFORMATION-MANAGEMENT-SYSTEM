@@ -125,12 +125,23 @@ function InvoiceContent() {
     { id: '1', test: 'Water Analysis', method: 'ISO 1234', price: '', samples: '' },
   ]);
 
-  // Hydrate on mount to avoid hydration mismatch with random/date values, or load from DB
+  // Hydrate on mount to avoid hydration mismatch with random/date values, or load from DB / offline cache
   useEffect(() => {
     if (id) {
-      supabase.from('receipts').select('*').eq('id', id).single().then(({ data }) => {
-        if (data?.data) {
-          const loadedData = data.data;
+      const loadInvoice = async () => {
+        let loadedData: any = null;
+        try {
+          const { data, error } = await supabase.from('receipts').select('*').eq('id', id).single();
+          if (!error && data?.data) loadedData = data.data;
+        } catch {}
+
+        if (!loadedData) {
+          const { getOfflineReceiptById } = await import('@/utils/offlineCache');
+          const offline = await getOfflineReceiptById(id);
+          if (offline?.data) loadedData = offline.data;
+        }
+
+        if (loadedData) {
           const loadedForm = { 
               ...formData, 
               ...loadedData.formData, 
@@ -145,7 +156,8 @@ function InvoiceContent() {
           initialStateRef.current = JSON.stringify({ formData: loadedForm, items: loadedItems });
         }
         setTimeout(() => setIsLoading(false), 0);
-      });
+      };
+      loadInvoice();
     } else {
       const newInvoiceNo = generateInvoiceNo();
       const newInvoiceDate = getTodayDate();
@@ -390,13 +402,22 @@ function InvoiceContent() {
     const targetId = formData.invoiceNo || filename;
     
     try {
-      const { supabase } = await import('@/lib/supabase');
       extractAndSaveOptions(formData, 'invoice');
-      await supabase.from('receipts').upsert({
-        id: targetId,
-        password: '',
-        data: { formData, items, type: 'invoice' }
-      });
+      const payload = { formData, items, type: 'invoice' };
+      await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
+        upsertReceiptCache({ id: targetId, password: '', data: payload }).catch(() => {})
+      );
+
+      try {
+        const { supabase } = await import('@/lib/supabase');
+        await supabase.from('receipts').upsert({
+          id: targetId,
+          password: '',
+          data: payload
+        });
+      } catch (cloudErr) {
+        console.warn("Cloud connection unavailable, saving invoice locally:", cloudErr);
+      }
 
       try {
         const pageElements = document.querySelectorAll('.report-a4-page');

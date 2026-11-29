@@ -97,14 +97,30 @@ function EditorContent() {
 
   const loadReport = async (id: string) => {
     try {
-      const { data } = await supabase
-        .from('receipts')
-        .select('data, password')
-        .eq('id', id)
-        .single();
+      let record: { data?: any; password?: string } | null = null;
+      try {
+        const { data, error } = await supabase
+          .from('receipts')
+          .select('data, password')
+          .eq('id', id)
+          .single();
+        if (!error && data?.data) {
+          record = data;
+        }
+      } catch {
+        // Cloud unavailable, fall back to offline cache
+      }
 
-      if (data?.data) {
-        const reportData = data.data as Record<string, unknown>;
+      if (!record?.data) {
+        const { getOfflineReceiptById } = await import('@/utils/offlineCache');
+        const offline = await getOfflineReceiptById(id);
+        if (offline?.data) {
+          record = offline;
+        }
+      }
+
+      if (record?.data) {
+        const reportData = record.data as Record<string, unknown>;
         const loadedForm = (reportData.formData || {}) as ReportFormData;
         const loadedTests = (reportData.tests || []) as TestRow[];
         let loadedImages: any[] = [];
@@ -125,8 +141,8 @@ function EditorContent() {
           extraPages: loadedExtra
         });
       }
-      if (data?.password) {
-        setPassword(data.password);
+      if (record?.password) {
+        setPassword(record.password);
       }
     } catch (e) {
       console.error('Failed to load report:', e);
@@ -302,13 +318,15 @@ function EditorContent() {
       const autoBackup = true;
       if (autoBackup && formData.reportNo) {
         extractAndSaveOptions(formData, 'report');
-          if (formData.reportNo) supabase.from('receipts').upsert({
-            id: formData.reportNo,
-            password: effectivePassword,
-            data: { formData, tests, sampleImages, extraPages }
-          }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
-          
-        
+        const payload = { formData, tests, sampleImages, extraPages };
+        import('@/utils/offlineCache').then(({ upsertReceiptCache }) => {
+          upsertReceiptCache({ id: formData.reportNo, password: effectivePassword, data: payload }).catch(() => {});
+        });
+        if (formData.reportNo) supabase.from('receipts').upsert({
+          id: formData.reportNo,
+          password: effectivePassword,
+          data: payload
+        }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
       }
 
       // Wait a tick for isGenerating state to apply CSS class hiding handles
@@ -574,13 +592,17 @@ function EditorContent() {
       const reportPassword = (!password || isDefaultPassword) ? (targetId?.slice(-4) || '1234') : password;
       
       extractAndSaveOptions(formData, 'report');
+      const payload = { formData, tests, sampleImages, extraPages };
+      await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
+        upsertReceiptCache({ id: targetId, password: reportPassword, data: payload }).catch(() => {})
+      );
 
       try {
         const { supabase } = await import('@/lib/supabase');
         const { error: sbErr } = await supabase.from('receipts').upsert({
           id: targetId,
           password: reportPassword,
-          data: { formData, tests, sampleImages, extraPages }
+          data: payload
         });
         if (sbErr) console.warn("Supabase upsert warning:", sbErr);
       } catch (cloudErr) {

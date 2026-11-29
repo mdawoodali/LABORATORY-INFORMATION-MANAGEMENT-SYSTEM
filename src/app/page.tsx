@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { Template, DEFAULT_FORM_DATA, DEFAULT_TESTS, DEFAULT_TEMPLATES, ReportStatus, REPORT_STATUS_CONFIG } from '@/types';
-import { FileText, Clock, ChevronRight, Search, Plus, Trash2, Edit2, Copy, Settings, Layout, Download, ChevronDown, Check, LogOut, ShieldCheck } from 'lucide-react';
+import { FileText, Clock, ChevronRight, Search, Plus, Trash2, Edit2, Copy, Settings, Layout, Download, ChevronDown, Check, LogOut, ShieldCheck, AlertTriangle, RefreshCw, HardDrive } from 'lucide-react';
 import TemplateUploadToast from '@/components/TemplateUploadToast';
 import { toast } from 'react-hot-toast';
 import PQSWordmark from '@/components/report/PQSWordmark';
@@ -14,6 +14,7 @@ import packageJson from '../../package.json';
 import { pushGlobalSettings } from '@/lib/sync';
 import PWAInstallPrompt from '@/components/PWAInstallPrompt';
 import { useAdminAuth } from '@/context/AdminAuthContext';
+import { saveReceiptsCache, loadOfflineReceipts, deleteReceiptCache, upsertReceiptCache, CachedReceiptRecord } from '@/utils/offlineCache';
 
 export default function HomePage() {
   const router = useRouter();
@@ -27,44 +28,67 @@ export default function HomePage() {
     }
   };
 
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [isOfflineFallback, setIsOfflineFallback] = useState(false);
+
+  const mapReceiptToRow = (r: CachedReceiptRecord) => {
+    const applicantField = r.data?.formData?.dynamicFields?.find((f: Record<string, unknown>) => f.label === 'APPLICANT');
+    let applicantValue = 'Untitled';
+    if (r.data?.type === 'invoice') {
+      applicantValue = r.data?.formData?.customerName || r.data?.formData?.applicantName || 'Unknown Customer';
+    } else {
+      applicantValue = (applicantField?.value as string) || r.data?.formData?.applicant || 'Untitled';
+    }
+
+    const rawStatus = r.data?.formData?.status as ReportStatus | undefined;
+    const status: ReportStatus = rawStatus || (r.data?.type === 'invoice' ? 'Dispatched' : 'Approved');
+
+    return {
+      id: r.id,
+      reportNo: r.id,
+      applicant: applicantValue,
+      date: r.created_at ? new Date(r.created_at).toLocaleDateString() : '-',
+      password: r.data?.type === 'invoice' ? '-' : (r.password || '-'),
+      type: r.data?.type || 'report',
+      status,
+      rawData: r.data
+    };
+  };
+
   useEffect(() => {
     document.title = "Dashboard | Precision Quality Services LIMS";
   }, []);
-  const { data: recentReports = [], isLoading: reportsLoading } = useQuery({
+
+  const { data: recentReports = [], isLoading: reportsLoading, isFetching: reportsFetching } = useQuery({
     queryKey: ['recentReports'],
     queryFn: async () => {
-      const { data: reports, error } = await supabase
-        .from('receipts')
-        .select('id, data, password, created_at')
-        .neq('id', 'GLOBAL_SETTINGS')
-        .order('created_at', { ascending: false });
+      try {
+        const { data: reports, error } = await supabase
+          .from('receipts')
+          .select('id, data, password, created_at')
+          .neq('id', 'GLOBAL_SETTINGS')
+          .order('created_at', { ascending: false });
 
-      if (error || !reports) return [];
-
-      return reports.map(r => {
-        const applicantField = r.data?.formData?.dynamicFields?.find((f: Record<string, unknown>) => f.label === 'APPLICANT');
-        
-        let applicantValue = 'Untitled';
-        if (r.data?.type === 'invoice') {
-          applicantValue = r.data?.formData?.customerName || 'Unknown Customer';
-        } else {
-          applicantValue = applicantField ? applicantField.value : (r.data?.formData?.applicant || 'Untitled');
+        if (error) {
+          throw new Error(error.message || 'Cloud database returned an error');
         }
 
-        const rawStatus = r.data?.formData?.status as ReportStatus | undefined;
-        const status: ReportStatus = rawStatus || (r.data?.type === 'invoice' ? 'Dispatched' : 'Approved');
+        if (reports) {
+          setCloudError(null);
+          setIsOfflineFallback(false);
+          saveReceiptsCache(reports as CachedReceiptRecord[]).catch(() => {});
+          return reports.map(mapReceiptToRow);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn('[Dashboard] Cloud DB unreachable, falling back to local backups:', msg);
+        setCloudError(msg || 'Unable to connect to cloud database.');
+        const offlineRecords = await loadOfflineReceipts();
+        setIsOfflineFallback(true);
+        return offlineRecords.map(mapReceiptToRow);
+      }
 
-        return {
-          id: r.id,
-          reportNo: r.id,
-          applicant: applicantValue,
-          date: r.created_at ? new Date(r.created_at).toLocaleDateString() : '-',
-          password: r.data?.type === 'invoice' ? '-' : (r.password || '-'),
-          type: r.data?.type || 'report',
-          status,
-          rawData: r.data
-        };
-      });
+      return [];
     }
   });
 
@@ -163,13 +187,14 @@ export default function HomePage() {
           status: newStatus
         }
       };
+      await upsertReceiptCache({ id, data: updatedData });
       const { error } = await supabase.from('receipts').update({ data: updatedData }).eq('id', id);
-      if (error) throw error;
+      if (error && !isOfflineFallback) throw error;
       queryClient.invalidateQueries({ queryKey: ['recentReports'] });
       toast.success(`Updated ${id} to "${REPORT_STATUS_CONFIG[newStatus].label}"`);
     } catch (err) {
       console.error(err);
-      toast.error('Failed to update status');
+      toast.error('Updated locally (Cloud sync unavailable)');
     }
   };
 
@@ -221,7 +246,10 @@ export default function HomePage() {
   const handleDeleteReport = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     if (confirm(`Are you sure you want to delete ${id}?`)) {
-      await supabase.from('receipts').delete().eq('id', id);
+      await deleteReceiptCache(id);
+      try {
+        await supabase.from('receipts').delete().eq('id', id);
+      } catch {}
       queryClient.invalidateQueries({ queryKey: ['recentReports'] });
       toast.success("Report deleted!");
     }
@@ -553,6 +581,47 @@ export default function HomePage() {
             </div>
           </div>
 
+          {/* Offline / Cloud Connection Banner */}
+          {cloudError && (
+            <div className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-900 shadow-xs">
+              <div className="flex items-start gap-3">
+                <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-xs leading-relaxed">
+                  <div className="font-bold text-amber-950 flex items-center gap-2">
+                    <span>Cloud Database Unreachable (Offline Mode)</span>
+                    {recentReports.length > 0 && (
+                      <span className="inline-flex items-center gap-1 bg-amber-200/60 text-amber-900 px-2 py-0.5 rounded-full text-[10px]">
+                        <HardDrive size={10} />
+                        Showing {recentReports.length} local backups
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-amber-800 mt-0.5">
+                    Could not connect to Supabase ({cloudError}). Your Supabase project may be paused due to inactivity or offline — open{' '}
+                    <a
+                      href="https://supabase.com/dashboard"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-semibold hover:text-amber-950"
+                    >
+                      supabase.com/dashboard
+                    </a>{' '}
+                    to restore/unpause it, or check your internet connection. Your Desktop backups in <span className="font-mono font-semibold">LIMS BACKUP</span> are safe.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => queryClient.invalidateQueries({ queryKey: ['recentReports'] })}
+                disabled={reportsFetching}
+                className="shrink-0 inline-flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold px-3.5 py-2 rounded-lg shadow-xs transition-all cursor-pointer"
+              >
+                <RefreshCw size={13} className={reportsFetching ? 'animate-spin' : ''} />
+                <span>{reportsFetching ? 'Retrying...' : 'Retry Sync'}</span>
+              </button>
+            </div>
+          )}
+
           {/* Status Pipeline Filter Tabs */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-3 scrollbar-none text-xs">
             <button
@@ -588,7 +657,11 @@ export default function HomePage() {
           ) : filteredReports.length === 0 ? (
             <div className="bg-white rounded-lg border border-gray-200 p-10 text-center text-gray-400">
               <FileText size={40} className="mx-auto mb-3 text-gray-300" />
-              {recentReports.length === 0 ? (
+              {cloudError && recentReports.length === 0 ? (
+                <p className="text-sm text-amber-700 font-medium">
+                  Could not load cloud reports and no local JSON backups were found on this browser/device. Restore your Supabase project or check your connection, then click Retry Sync above.
+                </p>
+              ) : recentReports.length === 0 ? (
                 <p className="text-sm">No reports yet. Click a template above to create one.</p>
               ) : (
                 <p className="text-sm">No reports match your filter criteria.</p>

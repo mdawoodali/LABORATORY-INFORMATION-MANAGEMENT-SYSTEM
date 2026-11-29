@@ -313,30 +313,39 @@ function LetterheadContent() {
   useEffect(() => {
     if (reportId) {
       setFilename(reportId);
-      import('@/lib/supabase').then(({ supabase }) => {
-        supabase.from('receipts').select('data').eq('id', reportId).single().then(({ data }) => {
-          if (data && data.data && data.data.type === 'letterhead') {
-            const lData = data.data as any;
-            if (lData.pages) {
-              setPages(lData.pages.map((p: any) => ({ id: p.id })));
-              setTimeout(() => {
-                lData.pages.forEach((p: any) => {
-                  const el = document.getElementById(p.id);
-                  if (el) {
-                    const fields = el.querySelectorAll('[contentEditable="true"], [contenteditable]');
-                    if (fields[0] && p.subtitle !== undefined) fields[0].innerHTML = p.subtitle;
-                    if (fields[1] && p.date !== undefined) fields[1].innerHTML = p.date;
-                    if (fields[2] && p.body !== undefined) fields[2].innerHTML = p.body;
-                    if (fields[3] && p.f1 !== undefined) fields[3].innerHTML = p.f1;
-                    if (fields[4] && p.f2 !== undefined) fields[4].innerHTML = p.f2;
-                    if (fields[5] && p.f3 !== undefined) fields[5].innerHTML = p.f3;
-                  }
-                });
-              }, 100);
-            }
-          }
-        });
-      });
+      const loadLetterhead = async () => {
+        let lData: any = null;
+        try {
+          const { supabase } = await import('@/lib/supabase');
+          const { data, error } = await supabase.from('receipts').select('data').eq('id', reportId).single();
+          if (!error && data?.data) lData = data.data;
+        } catch {}
+
+        if (!lData) {
+          const { getOfflineReceiptById } = await import('@/utils/offlineCache');
+          const offline = await getOfflineReceiptById(reportId);
+          if (offline?.data) lData = offline.data;
+        }
+
+        if (lData && lData.type === 'letterhead' && lData.pages) {
+          setPages(lData.pages.map((p: any) => ({ id: p.id })));
+          setTimeout(() => {
+            lData.pages.forEach((p: any) => {
+              const el = document.getElementById(p.id);
+              if (el) {
+                const fields = el.querySelectorAll('[contentEditable="true"], [contenteditable]');
+                if (fields[0] && p.subtitle !== undefined) fields[0].innerHTML = p.subtitle;
+                if (fields[1] && p.date !== undefined) fields[1].innerHTML = p.date;
+                if (fields[2] && p.body !== undefined) fields[2].innerHTML = p.body;
+                if (fields[3] && p.f1 !== undefined) fields[3].innerHTML = p.f1;
+                if (fields[4] && p.f2 !== undefined) fields[4].innerHTML = p.f2;
+                if (fields[5] && p.f3 !== undefined) fields[5].innerHTML = p.f3;
+              }
+            });
+          }, 100);
+        }
+      };
+      loadLetterhead();
     }
   }, [reportId]);
   
