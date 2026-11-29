@@ -1,0 +1,22 @@
+name: "Keep Supabase Alive"
+
+on:
+  schedule:
+    # Run every 2 days at 08:00 UTC so Supabase never hits the 7-day inactivity pause
+    - cron: "0 8 */2 * *"
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Ping Supabase Database
+        run: node scripts/keep-supabase-alive.mjs

@@ -100,6 +100,8 @@ export default function SettingsPage() {
       const { data: reports } = await supabase
         .from('receipts')
         .select('*')
+        .neq('id', 'GLOBAL_SETTINGS')
+        .neq('id', 'SYSTEM_HEARTBEAT')
         .order('created_at', { ascending: false });
 
       const templates = localStorage.getItem('sr_templates');

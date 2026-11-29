@@ -67,6 +67,7 @@ export default function HomePage() {
           .from('receipts')
           .select('id, data, password, created_at')
           .neq('id', 'GLOBAL_SETTINGS')
+          .neq('id', 'SYSTEM_HEARTBEAT')
           .order('created_at', { ascending: false });
 
         if (error) {

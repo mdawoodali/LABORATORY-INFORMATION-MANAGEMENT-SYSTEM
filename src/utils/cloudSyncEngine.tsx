@@ -271,6 +271,7 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
       .from('receipts')
       .select('id, data, password, created_at')
       .neq('id', 'GLOBAL_SETTINGS')
+      .neq('id', 'SYSTEM_HEARTBEAT')
       .order('created_at', { ascending: false })
       .limit(15);
 
