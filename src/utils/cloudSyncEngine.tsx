@@ -5,7 +5,15 @@ import { ensureBackupFolder } from './backupValidator';
 import { saveSilentBackup } from './exportManager';
 import { createDocumentPdf } from './pdfGenerator';
 import ReportDocumentView from '@/components/report/ReportDocumentView';
+import InvoiceDocumentView from '@/components/invoice/InvoiceDocumentView';
+import LetterheadDocumentView from '@/components/letterhead/LetterheadDocumentView';
 import { generateDocumentSeal } from './cryptoSeal';
+import {
+  parseReceiptDate,
+  computeDataFingerprint,
+  loadSyncedLedger,
+  getSyncedLedgerEntry,
+} from './backupLedger';
 import toast from 'react-hot-toast';
 
 let isSyncRunning = false;
@@ -19,49 +27,56 @@ export function isTauriEnvironment(): boolean {
 }
 
 /**
- * Converts a date string or timestamp to a validated Date object
+ * Waits for webfonts and all images inside an offscreen container to finish
+ * loading/decoding before html2canvas captures the pages.
  */
-function parseReceiptDate(dateStr?: string, createdAt?: string): Date {
-  if (dateStr) {
-    if (dateStr.includes('/')) {
-      const parts = dateStr.split('/');
-      if (parts.length === 3) {
-        const d = parseInt(parts[0], 10);
-        const m = parseInt(parts[1], 10) - 1;
-        const y = parseInt(parts[2], 10);
-        const date = new Date(y, m, d);
-        if (!isNaN(date.getTime())) return date;
-      }
-    } else if (dateStr.includes('-')) {
-      const parts = dateStr.split('-');
-      if (parts.length === 3) {
-        if (parts[0].length === 4) {
-          const date = new Date(dateStr);
-          if (!isNaN(date.getTime())) return date;
-        } else {
-          const d = parseInt(parts[0], 10);
-          const m = parseInt(parts[1], 10) - 1;
-          const y = parseInt(parts[2], 10);
-          const date = new Date(y, m, d);
-          if (!isNaN(date.getTime())) return date;
-        }
-      }
+async function waitForContainerAssets(container: HTMLElement): Promise<void> {
+  try {
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((r) => setTimeout(r, 1500)),
+      ]);
     }
+  } catch {
+    // ignore font readiness errors
   }
 
-  if (createdAt) {
-    const cd = new Date(createdAt);
-    if (!isNaN(cd.getTime())) return cd;
-  }
+  const imgs = Array.from(container.querySelectorAll('img'));
+  await Promise.race([
+    Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise<void>((resolve) => {
+            if (img.complete) {
+              resolve();
+              return;
+            }
+            const done = () => resolve();
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+          })
+      )
+    ),
+    new Promise((r) => setTimeout(r, 2500)),
+  ]);
 
-  return new Date();
+  await new Promise((r) => setTimeout(r, 250));
+}
+
+interface CloudReceiptRecord {
+  id: string;
+  password?: string;
+  created_at?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  data: Record<string, any> | null;
 }
 
 /**
  * Generates an offscreen DOM element representing the document for PDF generation.
- * Uses the exact ReportDocumentView component for 100% pixel parity with verify portal and editor.
+ * Uses the exact same React document components as the software editors for 100% pixel parity.
  */
-async function buildOffscreenDocumentDOM(receipt: any): Promise<{ container: HTMLElement; cleanup: () => void }> {
+async function buildOffscreenDocumentDOM(receipt: CloudReceiptRecord): Promise<{ container: HTMLElement; cleanup: () => void }> {
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.left = '-9999px';
@@ -69,6 +84,7 @@ async function buildOffscreenDocumentDOM(receipt: any): Promise<{ container: HTM
   container.style.width = '794px';
   container.style.zIndex = '-9999';
   container.style.background = '#ffffff';
+  container.style.pointerEvents = 'none';
   document.body.appendChild(container);
 
   const type = receipt.data?.type || 'report';
@@ -76,118 +92,32 @@ async function buildOffscreenDocumentDOM(receipt: any): Promise<{ container: HTM
   const items = receipt.data?.items || [];
   const tests = receipt.data?.tests || [];
 
+  const root = createRoot(container);
+
   if (type === 'invoice') {
-    const page = document.createElement('div');
-    page.className = 'report-a4-page';
-    page.style.width = '794px';
-    page.style.height = '1123px';
-    page.style.padding = '32px 40px';
-    page.style.backgroundColor = '#ffffff';
-    page.style.fontFamily = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    page.style.position = 'relative';
-    page.style.boxSizing = 'border-box';
-
-    const subtotal = items.reduce((acc: number, item: any) => acc + (parseFloat(item.total) || 0), 0);
-    const discount = parseFloat(formData.discount) || 0;
-    const discountAmount = (subtotal * discount) / 100;
-    const taxable = subtotal - discountAmount;
-    const tax = parseFloat(formData.tax) || 0;
-    const taxAmount = (taxable * tax) / 100;
-    const grandTotal = taxable + taxAmount;
-
-    page.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:24px; border-bottom:2px solid #1f2937; padding-bottom:16px;">
-        <div style="display:flex; align-items:center; gap:12px;">
-          <img src="/pqs-logo.png" style="width:80px; height:80px; object-fit:contain;" />
-          <div>
-            <div style="font-weight:900; font-size:18px; color:#1e3a8a; letter-spacing:0.5px;">PRECISION QUALITY SERVICES</div>
-            <div style="font-size:11px; color:#6b7280; margin-top:4px;">R-332/9, Dastagir, F.B Area, Karachi, 75950.</div>
-            <div style="font-size:11px; color:#6b7280;">Contact: 03322673373</div>
-            <div style="font-size:11px; color:#6b7280;">Email: precisionqualityserviceslabs@gmail.com</div>
-          </div>
-        </div>
-        <div style="text-align:right;">
-          <div style="font-size:22px; font-weight:bold; letter-spacing:2px; color:#1f2937; border:1px solid #1f2937; padding:4px 16px; margin-bottom:12px; display:inline-block;">INVOICE</div>
-          <div style="font-size:13px;"><span style="font-weight:bold;">Inv #: </span><span>${receipt.id}</span></div>
-          <div style="font-size:13px; margin-top:4px;"><span style="font-weight:bold;">Date: </span><span>${formData.invoiceDate || '-'}</span></div>
-        </div>
-      </div>
-
-      <div style="margin-bottom:24px;">
-        <div style="font-size:14px; font-weight:bold; color:#1f2937; border-bottom:1px solid #9ca3af; padding-bottom:4px; margin-bottom:8px; width:120px;">Client details:</div>
-        <table style="width:100%; font-size:13px; border-collapse:collapse;">
-          <tr><td style="font-weight:600; color:#374151; width:140px; padding:2px 0;">Company Name:</td><td style="font-weight:bold; color:#111827; border-bottom:1px solid #e5e7eb;">${formData.applicantName || formData.customerName || '-'}</td></tr>
-          <tr><td style="font-weight:600; color:#374151; padding:2px 0;">Company Address:</td><td style="color:#111827; border-bottom:1px solid #e5e7eb;">${formData.applicantAddress || formData.companyAddress || '-'}</td></tr>
-          <tr><td style="font-weight:600; color:#374151; padding:2px 0;">Contact Person:</td><td style="color:#111827; border-bottom:1px solid #e5e7eb;">${formData.contactPerson || formData.responsiblePerson || '-'}</td></tr>
-          <tr><td style="font-weight:600; color:#374151; padding:2px 0;">Contact detail:</td><td style="color:#111827; border-bottom:1px solid #e5e7eb;">${formData.contactDetail || '-'}</td></tr>
-          <tr><td style="font-weight:600; color:#374151; padding:2px 0;">Email:</td><td style="color:#111827; border-bottom:1px solid #e5e7eb;">${formData.email || '-'}</td></tr>
-          <tr><td style="font-weight:600; color:#374151; padding:2px 0;">NTN #:</td><td style="color:#111827; border-bottom:1px solid #e5e7eb;">${formData.ntn || '-'}</td></tr>
-        </table>
-      </div>
-
-      <table style="width:100%; border-collapse:collapse; border:1px solid #1f2937; font-size:13px; margin-bottom:24px;">
-        <thead>
-          <tr style="background-color:#f1f5f9; color:#1f2937; font-weight:bold; border-bottom:1px solid #1f2937;">
-            <th style="border-right:1px solid #1f2937; padding:8px 12px; text-align:left; width:35%;">TEST</th>
-            <th style="border-right:1px solid #1f2937; padding:8px 12px; text-align:center; width:25%;">METHOD</th>
-            <th style="border-right:1px solid #1f2937; padding:8px 12px; text-align:right;">PRICE (PKR)</th>
-            <th style="border-right:1px solid #1f2937; padding:8px 12px; text-align:center;">SAMPLES</th>
-            <th style="padding:8px 12px; text-align:right;">TOTAL (PKR)</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${items.map((it: any) => `
-            <tr style="border-bottom:1px solid #e2e8f0;">
-              <td style="border-right:1px solid #1f2937; padding:8px 12px; font-weight:600;">${it.testName || it.test || '-'}</td>
-              <td style="border-right:1px solid #1f2937; padding:8px 12px; text-align:center; color:#4b5563;">${it.testMethod || it.method || '-'}</td>
-              <td style="border-right:1px solid #1f2937; padding:8px 12px; text-align:right;">${Number(it.price || 0).toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-              <td style="border-right:1px solid #1f2937; padding:8px 12px; text-align:center;">${it.noOfSample || 1}</td>
-              <td style="padding:8px 12px; text-align:right; font-weight:bold;">${Number(it.total || 0).toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-            </tr>
-          `).join('')}
-          <tr style="border-top:2px solid #1f2937; background-color:#f8fafc; font-weight:bold;">
-            <td colspan="4" style="border-right:1px solid #1f2937; padding:8px 12px; text-align:right;">Subtotal:</td>
-            <td style="padding:8px 12px; text-align:right;">${subtotal.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-          </tr>
-          ${discount > 0 ? `
-            <tr style="border-top:1px solid #9ca3af; background-color:#f8fafc;">
-              <td colspan="4" style="border-right:1px solid #1f2937; padding:6px 12px; text-align:right;">Discount (${discount}%):</td>
-              <td style="padding:6px 12px; text-align:right; color:#dc2626;">-${discountAmount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-            </tr>
-          ` : ''}
-          ${tax > 0 ? `
-            <tr style="border-top:1px solid #9ca3af; background-color:#f8fafc;">
-              <td colspan="4" style="border-right:1px solid #1f2937; padding:6px 12px; text-align:right;">Tax (${tax}%):</td>
-              <td style="padding:6px 12px; text-align:right; color:#15803d;">+${taxAmount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-            </tr>
-          ` : ''}
-          <tr style="border-top:2px solid #1f2937; background-color:#f1f5f9; font-weight:900; font-size:15px;">
-            <td colspan="4" style="border-right:1px solid #1f2937; padding:10px 12px; text-align:right;">Grand Total:</td>
-            <td style="padding:10px 12px; text-align:right; color:#1e40af;">${grandTotal.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-          </tr>
-        </tbody>
-      </table>
-
-      <div style="position:absolute; bottom:30px; left:0; width:100%; display:flex; justify-content:center;">
-        <div style="width:80%; display:flex; justify-content:space-between; border-top:1px solid #9ca3af; padding-top:8px; font-size:11px; color:#6b7280;">
-          <span style="font-style:italic;">This is a computer generated document and doesn't need a signature.</span>
-          <span style="font-weight:bold;">Page 1/1</span>
-        </div>
-      </div>
-    `;
-
-    container.appendChild(page);
-    return {
-      container,
-      cleanup: () => {
-        if (container.parentNode) container.parentNode.removeChild(container);
-      }
-    };
+    root.render(
+      <InvoiceDocumentView
+        formData={{ ...formData, invoiceNo: receipt.id || formData.invoiceNo }}
+        items={items}
+        isReadOnly={true}
+      />
+    );
+  } else if (type === 'letterhead') {
+    const pages = receipt.data?.pages || [];
+    root.render(
+      <LetterheadDocumentView
+        pages={pages}
+        showStamp={Boolean(receipt.data?.showStamp)}
+        stampPos={receipt.data?.stampPos}
+        stampSize={receipt.data?.stampSize}
+        blendMode={receipt.data?.blendMode}
+        activeFont={receipt.data?.activeFont}
+      />
+    );
   } else {
-    // Standard Laboratory Test Report - Rendered with exact ReportDocumentView
-    const sampleImages = (receipt.data as any)?.sampleImages || [];
-    const sampleImage = (receipt.data as any)?.sampleImage;
-    const extraPages = (receipt.data as any)?.extraPages || [];
+    const sampleImages = receipt.data?.sampleImages || [];
+    const sampleImage = receipt.data?.sampleImage;
+    const extraPages = receipt.data?.extraPages || [];
 
     const computedSeal = await generateDocumentSeal(
       receipt.id || formData.reportNo,
@@ -195,7 +125,6 @@ async function buildOffscreenDocumentDOM(receipt: any): Promise<{ container: HTM
       tests
     );
 
-    const root = createRoot(container);
     root.render(
       <ReportDocumentView
         formData={{ ...formData, reportNo: receipt.id || formData.reportNo }}
@@ -207,23 +136,24 @@ async function buildOffscreenDocumentDOM(receipt: any): Promise<{ container: HTM
         isReadOnly={true}
       />
     );
-
-    // Wait for React to render and SVG/images to mount
-    await new Promise(r => setTimeout(r, 350));
-
-    return {
-      container,
-      cleanup: () => {
-        try { root.unmount(); } catch {}
-        if (container.parentNode) container.parentNode.removeChild(container);
-      }
-    };
   }
+
+  await waitForContainerAssets(container);
+
+  return {
+    container,
+    cleanup: () => {
+      try {
+        root.unmount();
+      } catch {}
+      if (container.parentNode) container.parentNode.removeChild(container);
+    },
+  };
 }
 
 /**
  * Core engine that runs on PC desktop launch and on window focus.
- * Automatically checks Supabase for files created or edited from mobile,
+ * Automatically checks Supabase for files created or edited from mobile/web,
  * and creates the folder-wise backup on the user's decided location (Desktop LIMS BACKUP).
  */
 export async function syncCloudFilesToLocalDesktop(): Promise<number> {
@@ -246,7 +176,7 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
 
   try {
     const { desktopDir } = await import('@tauri-apps/api/path');
-    const { exists, mkdir, writeFile } = await import('@tauri-apps/plugin-fs');
+    const { exists } = await import('@tauri-apps/plugin-fs');
 
     let basePath = localStorage.getItem('sr_backuppath');
     if (!basePath) {
@@ -278,22 +208,21 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
       return 0;
     }
 
-    // Load ledger of locally synced items
-    let syncedLedger: Record<string, string> = {};
-    try {
-      const raw = localStorage.getItem('sr_synced_receipt_ledger');
-      if (raw) syncedLedger = JSON.parse(raw);
-    } catch {
-      syncedLedger = {};
-    }
-
+    const syncedLedger = loadSyncedLedger();
     let newlySyncedCount = 0;
 
     for (const receipt of receipts) {
       try {
-        const type = receipt.data?.type || 'report';
+        const type = (receipt.data?.type || 'report') as 'report' | 'invoice' | 'letterhead';
         const folderCategory = type === 'invoice' ? 'INVOICES' : type === 'letterhead' ? 'Letterhead' : 'REPORTS';
-        const rawDate = receipt.data?.formData?.reportDate || receipt.data?.formData?.invoiceDate;
+        const letterheadRawDate =
+          type === 'letterhead' && Array.isArray(receipt.data?.pages) && receipt.data.pages[0]?.date
+            ? String(receipt.data.pages[0].date).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
+            : undefined;
+        const rawDate =
+          receipt.data?.formData?.reportDate ||
+          receipt.data?.formData?.invoiceDate ||
+          letterheadRawDate;
         const targetDate = parseReceiptDate(rawDate, receipt.created_at);
 
         const d = String(targetDate.getDate()).padStart(2, '0');
@@ -310,56 +239,38 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
         const reportFolderPath = `${baseValidPath}\\${folderCategory}\\${y}\\${monthName}\\${dateStr}\\${safeId}`;
         const targetPdfPath = `${reportFolderPath}\\${safeId}.pdf`;
 
-        // Check if PDF already exists on disk and is recorded in ledger
-        const fileAlreadyExists = await exists(targetPdfPath);
-        const recordedTimestamp = syncedLedger[receipt.id];
+        const cloudHash = computeDataFingerprint(receipt.data);
+        const ledgerEntry = getSyncedLedgerEntry(syncedLedger, receipt.id);
+        const recordedPathExists = ledgerEntry?.path ? await exists(ledgerEntry.path) : false;
+        const targetPathExists = await exists(targetPdfPath);
 
-        if (fileAlreadyExists && recordedTimestamp === (receipt.created_at || 'synced')) {
-          continue; // Already safely backed up
-        }
-
-        // File needs backup!
-        await mkdir(reportFolderPath, { recursive: true });
-
-        // Save raw JSON representation next to PDF for instant local data resilience
-        const jsonPath = `${reportFolderPath}\\${safeId}.json`;
-        try {
-          const jsonStr = JSON.stringify(receipt, null, 2);
-          const encoder = new TextEncoder();
-          await writeFile(jsonPath, encoder.encode(jsonStr));
-        } catch (jsonErr) {
-          console.warn(`[Cloud Sync] Could not write JSON backup for ${receipt.id}:`, jsonErr);
+        if (ledgerEntry && ledgerEntry.hash === cloudHash && (recordedPathExists || targetPathExists)) {
+          continue; // Already safely backed up with identical content
         }
 
         // Render PDF offscreen using exact unified component
         const { container: offscreenContainer, cleanup } = await buildOffscreenDocumentDOM(receipt);
 
         try {
-          const pageElements = offscreenContainer.querySelectorAll('.report-a4-page');
+          const pageElements = offscreenContainer.querySelectorAll('.report-a4-page, .pqs-a4-page');
           if (pageElements.length > 0) {
             const { blob } = await createDocumentPdf({
               pages: pageElements,
               filename: receipt.id,
-              type: type as any
+              type,
             });
 
-            await saveSilentBackup(receipt.id, blob, true, type, targetDate);
+            await saveSilentBackup(receipt.id, blob, true, type, targetDate, receipt);
             newlySyncedCount++;
             console.log(`[Cloud Sync] Successfully generated and backed up ${receipt.id} to ${targetPdfPath}`);
           }
         } finally {
           cleanup();
         }
-
-        // Update ledger
-        syncedLedger[receipt.id] = receipt.created_at || 'synced';
       } catch (itemErr) {
         console.error(`[Cloud Sync] Error processing receipt ${receipt.id}:`, itemErr);
       }
     }
-
-    // Save updated ledger
-    localStorage.setItem('sr_synced_receipt_ledger', JSON.stringify(syncedLedger));
 
     if (newlySyncedCount > 0) {
       toast.success(

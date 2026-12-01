@@ -1,18 +1,28 @@
 import React from 'react';
 import toast from 'react-hot-toast';
 import { ensureBackupFolder } from './backupValidator';
+import { recordSyncedLedgerEntry } from './backupLedger';
 import SavedPathToast from '@/components/SavedPathToast';
+
+export interface BackupReceiptRecord {
+  id: string;
+  password?: string;
+  data: unknown;
+  created_at?: string;
+}
 
 export const saveSilentBackup = async (
   reportNo: string,
   pdfBlob: Blob,
   isSilent: boolean = true,
   type: 'report' | 'invoice' | 'letterhead' = 'report',
-  targetDate?: Date
+  targetDate?: Date,
+  receiptRecord?: BackupReceiptRecord
 ): Promise<string | null> => {
   const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 
   try {
+    const effectiveNo = (reportNo || '').trim() || `Untitled_${type}`;
     const dateObj = (targetDate && !isNaN(targetDate.getTime())) ? targetDate : new Date();
     const d = String(dateObj.getDate()).padStart(2, '0');
     const m = String(dateObj.getMonth() + 1).padStart(2, '0');
@@ -39,7 +49,7 @@ export const saveSilentBackup = async (
       }
 
       const baseValidPath = typeof primaryTarget === 'string' ? primaryTarget : `${basePath}\\LIMS BACKUP`;
-      const safeReportNo = reportNo.replace(/[^a-zA-Z0-9-_ \.]/g, '_');
+      const safeReportNo = effectiveNo.replace(/[^a-zA-Z0-9-_ \.]/g, '_');
       const folderCategory = type === 'invoice' ? 'INVOICES' : type === 'letterhead' ? 'Letterhead' : 'REPORTS';
       const reportFolderPath = `${baseValidPath}\\${folderCategory}\\${y}\\${monthName}\\${dateStr}\\${safeReportNo}`;
       
@@ -80,6 +90,24 @@ export const saveSilentBackup = async (
         }
       }
 
+      if (receiptRecord && receiptRecord.data !== undefined) {
+        const jsonPath = `${reportFolderPath}\\${safeReportNo}.json`;
+        try {
+          const payload = {
+            id: receiptRecord.id || effectiveNo,
+            password: receiptRecord.password ?? '',
+            data: receiptRecord.data,
+            created_at: receiptRecord.created_at || new Date().toISOString(),
+          };
+          const encoder = new TextEncoder();
+          await writeFile(jsonPath, encoder.encode(JSON.stringify(payload, null, 2)));
+        } catch (jsonErr) {
+          console.warn(`Could not write JSON backup for ${effectiveNo}:`, jsonErr);
+        }
+
+        recordSyncedLedgerEntry(receiptRecord.id || effectiveNo, receiptRecord.data, finalPath);
+      }
+
       if (!isSilent) {
         // Automatically open the PDF
         try {
@@ -108,7 +136,7 @@ export const saveSilentBackup = async (
       let savedSilently = false;
       let webSavedPath: string | null = null;
       let isDuplicate = false;
-      const safeReportNo = reportNo.replace(/[^a-zA-Z0-9-_ \.]/g, '_');
+      const safeReportNo = effectiveNo.replace(/[^a-zA-Z0-9-_ \.]/g, '_');
       const folderCategory = type === 'invoice' ? 'INVOICES' : type === 'letterhead' ? 'Letterhead' : 'REPORTS';
 
       try {
@@ -155,10 +183,10 @@ export const saveSilentBackup = async (
       }
 
       const defaultDownloadName = type === 'invoice' 
-        ? `Invoice_${reportNo}.pdf` 
+        ? `Invoice_${effectiveNo}.pdf` 
         : type === 'letterhead' 
-        ? `Letterhead_${reportNo}.pdf` 
-        : `Report_${reportNo}.pdf`;
+        ? `Letterhead_${effectiveNo}.pdf` 
+        : `Report_${effectiveNo}.pdf`;
 
       if (!isSilent) {
         const url = URL.createObjectURL(pdfBlob);

@@ -8,39 +8,12 @@ import { extractAndSaveOptions } from '@/lib/sync';
 import { Printer, ArrowLeft, Plus, Trash2, Mail } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import UnsavedModal, { UnsavedAction } from '@/components/UnsavedModal';
-import PQSWordmark from '@/components/report/PQSWordmark';
-import PQSLogoImage from '@/components/report/PQSLogoImage';
 import DropdownInput from '@/components/form/DropdownInput';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
+import InvoiceDocumentView, { convertInvoiceDate, chunkInvoiceItems } from '@/components/invoice/InvoiceDocumentView';
+import { parseReceiptDate } from '@/utils/backupLedger';
 
-const convertDate = (d: string) => {
-  if (!d) return '';
-  const p = d.split('-');
-  if (p.length !== 3) return d;
-  return `${p[2]}-${p[1]}-${p[0]}`;
-};
-
-// Helper to convert numbers to words (International format)
-function numberToWords(num: number): string {
-  if (num === 0) return 'Zero Only';
-  const isNegative = num < 0;
-  const absNum = Math.abs(num);
-  
-  const a = ['', 'One ', 'Two ', 'Three ', 'Four ', 'Five ', 'Six ', 'Seven ', 'Eight ', 'Nine ', 'Ten ', 'Eleven ', 'Twelve ', 'Thirteen ', 'Fourteen ', 'Fifteen ', 'Sixteen ', 'Seventeen ', 'Eighteen ', 'Nineteen '];
-  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-  const getWords = (n: number): string => {
-    if (n < 20) return a[n] || '';
-    if (n < 100) return b[Math.floor(n / 10)] + (n % 10 !== 0 ? ' ' + a[n % 10] : ' ');
-    if (n < 1000) return a[Math.floor(n / 100)] + 'Hundred ' + (n % 100 !== 0 ? getWords(n % 100) : '');
-    if (n < 1000000) return getWords(Math.floor(n / 1000)) + 'Thousand ' + (n % 1000 !== 0 ? getWords(n % 1000) : '');
-    if (n < 1000000000) return getWords(Math.floor(n / 1000000)) + 'Million ' + (n % 1000000 !== 0 ? getWords(n % 1000000) : '');
-    return '';
-  };
-  
-  const words = getWords(Math.floor(absNum)).trim();
-  return 'Pakistani Rupees ' + (isNegative ? 'Minus ' : '') + words + ' Only.';
-}
+const convertDate = convertInvoiceDate;
 
 function InvoiceContent() {
   const router = useRouter();
@@ -197,10 +170,14 @@ function InvoiceContent() {
       try {
         const { supabase } = await import('@/lib/supabase');
         extractAndSaveOptions(formData, 'invoice');
+        const payload = { formData, items, type: 'invoice' };
+        import('@/utils/offlineCache').then(({ upsertReceiptCache }) => {
+          upsertReceiptCache({ id: formData.invoiceNo, password: '', data: payload }).catch(() => {});
+        });
         if (formData.invoiceNo) supabase.from('receipts').upsert({
             id: formData.invoiceNo,
             password: '',
-            data: { formData, items, type: 'invoice' }
+            data: payload
           }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
           
         lastBackedUpDataRef.current = currentData;
@@ -210,52 +187,7 @@ function InvoiceContent() {
     return () => clearTimeout(timer);
   }, [formData, items]);
 
-  const totalAmount = items.reduce((sum, item) => sum + ((Number(item.price) || 0) * (item.samples === '' ? 1 : (Number(item.samples) || 0))), 0);
-  const discountAmount = totalAmount * ((Number(formData.discountPercent) || 0) / 100);
-  const invoiceAmount = totalAmount - discountAmount;
-  const amountInWords = numberToWords(invoiceAmount);
-
-  const getWeight = (item: Record<string, unknown>) => {
-    const testLines = (item.test || '').toString().split('\n').map((line: string) => Math.max(1, Math.ceil(line.length / 45))).reduce((a: number, b: number) => a + b, 0);
-    const methodLines = (item.method || '').toString().split('\n').map((line: string) => Math.max(1, Math.ceil(line.length / 22))).reduce((a: number, b: number) => a + b, 0);
-    return Math.max(1, testLines, methodLines);
-  };
-
-  const chunks = [];
-  let i = 0;
-  while (i < items.length) {
-    let remainingWeight = 0;
-    for (let j = i; j < items.length; j++) {
-      remainingWeight += getWeight(items[j]);
-    }
-
-    if (remainingWeight <= 12) {
-      chunks.push(items.slice(i, items.length));
-      break;
-    } else {
-      let currentWeight = 0;
-      let take = 0;
-      for (let j = i; j < items.length; j++) {
-        const w = getWeight(items[j]);
-        if (currentWeight + w > 16 && take > 0) {
-          break;
-        }
-        currentWeight += w;
-        take++;
-      }
-      chunks.push(items.slice(i, i + take));
-      i += take;
-    }
-  }
-  
-  if (chunks.length > 0) {
-    const lastChunk = chunks[chunks.length - 1];
-    const lastWeight = lastChunk.reduce((sum, item) => sum + getWeight(item), 0);
-    if (lastWeight > 12) {
-      chunks.push([]);
-    }
-  }
-  if (chunks.length === 0) chunks.push([]);
+  const chunks = chunkInvoiceItems(items);
 
   const updateItem = (id: string, field: string, value: string | number) => {
     setItems(items.map(item => item.id === id ? { ...item, [field]: value } : item));
@@ -295,18 +227,23 @@ function InvoiceContent() {
 
     setIsGenerating(true);
     try {
-      // 1. Try to save to DB (Handle RLS gracefully based on settings)
-      const autoBackup = true;
-      if (autoBackup && formData.invoiceNo) {
-        // We will need to import supabase, so I'll add it to the top of the file
-        const { supabase } = await import('@/lib/supabase');
-        if (formData.invoiceNo) supabase.from('receipts').upsert({
+      // 1. Save to offline cache and cloud DB
+      const payload = { formData, items, type: 'invoice' };
+      if (formData.invoiceNo) {
+        await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
+          upsertReceiptCache({ id: formData.invoiceNo, password: '', data: payload }).catch(() => {})
+        );
+        try {
+          const { supabase } = await import('@/lib/supabase');
+          const { error } = await supabase.from('receipts').upsert({
             id: formData.invoiceNo,
             password: '',
-            data: { formData, items, type: 'invoice' }
-          }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
-          
-        
+            data: payload
+          });
+          if (error) console.error("Supabase Error:", error);
+        } catch (cloudErr) {
+          console.warn("Supabase unavailable during invoice save:", cloudErr);
+        }
       }
 
       await new Promise(r => setTimeout(r, 300));
@@ -314,16 +251,20 @@ function InvoiceContent() {
       if (pages.length === 0) throw new Error("No pages found");
 
       const { createDocumentPdf } = await import('@/utils/pdfGenerator');
-      const { pdf, blob } = await createDocumentPdf({
+      const { blob } = await createDocumentPdf({
         pages,
         filename: formData.invoiceNo,
         type: 'invoice'
       });
       
       const { saveSilentBackup } = await import('@/utils/exportManager');
-      const backupType = 'invoice';
+      const targetDate = formData.invoiceDate ? parseReceiptDate(formData.invoiceDate) : undefined;
       
-      await saveSilentBackup(formData.invoiceNo, blob, false, backupType);
+      await saveSilentBackup(formData.invoiceNo, blob, false, 'invoice', targetDate, {
+        id: formData.invoiceNo,
+        password: '',
+        data: payload
+      });
       initialStateRef.current = JSON.stringify({ formData, items });
       setIsSuccess(true);
       setTimeout(() => setIsSuccess(false), 5000);
@@ -420,6 +361,7 @@ function InvoiceContent() {
       }
 
       try {
+        await new Promise(r => setTimeout(r, 150));
         const pageElements = document.querySelectorAll('.report-a4-page');
         const { createDocumentPdf } = await import('@/utils/pdfGenerator');
         const { blob: pdfBlob } = await createDocumentPdf({
@@ -430,7 +372,12 @@ function InvoiceContent() {
 
         if (typeof window !== 'undefined' && (window as any).__TAURI__) {
           const { saveSilentBackup } = await import('@/utils/exportManager');
-          await saveSilentBackup(targetId, pdfBlob, true, 'invoice');
+          const targetDate = formData.invoiceDate ? parseReceiptDate(formData.invoiceDate) : undefined;
+          await saveSilentBackup(targetId, pdfBlob, true, 'invoice', targetDate, {
+            id: targetId,
+            password: '',
+            data: payload
+          });
         }
       } catch (pdfErr) {
         console.warn("Silent PDF backup error:", pdfErr);
@@ -653,122 +600,12 @@ function InvoiceContent() {
            </button>
         </div>
         <MobileDocumentViewport pageCount={chunks.length}>
-        {chunks.map((chunk, pageIndex) => {
-          const isLastPage = pageIndex === chunks.length - 1;
-          
-          return (
-            <div id={`invoice-page-${pageIndex}`} key={pageIndex} className="report-a4-page bg-white shadow-2xl border border-gray-300 shrink-0 py-8 px-10 flex flex-col font-sans relative mb-16" style={{ width: '794px', height: '1123px', fontSize: '13px' }}>
-              
-              {/* Header */}
-              <div className="flex justify-between items-start mb-6 border-b-2 border-gray-800 pb-4">
-                  <div className="flex items-center gap-3">
-                    <PQSLogoImage className="w-[90px] h-[90px] object-contain" />
-                    <div className="flex flex-col">
-                      <PQSWordmark className="mb-2" />
-                      <div className="text-xs text-gray-500 mt-1">
-                        R-332/9, Dastagir, F.B Area, Karachi, 75950.
-                      </div>
-                      <div className="text-xs text-gray-500 mt-0.5">
-                        Contact: 03322673373
-                      </div>
-                      <div className="text-xs text-gray-500 mt-0.5">
-                        Email: precisionqualityserviceslabs@gmail.com
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right flex flex-col items-end">
-                    <div className="mb-4">
-                      <div className="text-2xl font-bold tracking-wider text-gray-800 border border-gray-800 px-4 py-1">INVOICE</div>
-                    </div>
-                    <div className="flex gap-2 text-sm"><span className="font-bold w-20 text-right whitespace-nowrap">Inv #:</span><span className="w-28 text-left border-b border-gray-400">{formData.invoiceNo}</span></div>
-                    <div className="flex gap-2 text-sm mt-1">
-                      <span className="font-bold w-20 text-right whitespace-nowrap">Invoice Date:</span>
-                      <label className="w-28 text-left border-b border-gray-400 relative cursor-pointer block">
-                        {formData.invoiceDate}
-                        <input 
-                          type="date"
-                          data-html2canvas-ignore="true"
-                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                          value={convertDate(formData.invoiceDate)}
-                          onChange={(e) => updateField('invoiceDate', convertDate(e.target.value))}
-                        />
-                      </label>
-                    </div>
-                  </div>
-                </div>
-
-              {/* Client Details */}
-              <div className="mb-4">
-                 <div className="font-bold text-lg mb-2 text-gray-700 underline">Client details:</div>
-                 <div className="flex flex-col gap-1 ml-4">
-                    <div className="flex"><span className="w-40 font-semibold text-gray-700">Company Name:</span><span className="font-bold underline">{formData.customerName}</span></div>
-                    <div className="flex"><span className="w-40 font-semibold text-gray-700">Company Address:</span><span>{formData.companyAddress}</span></div>
-                    <div className="flex"><span className="w-40 font-semibold text-gray-700">Contact Person:</span><span>{formData.responsiblePerson}</span></div>
-                    <div className="flex"><span className="w-40 font-semibold text-gray-700">Contact detail:</span><span>{formData.contactDetail}</span></div>
-                    <div className="flex"><span className="w-40 font-semibold text-gray-700">Email:</span><span>{formData.email}</span></div>
-                    <div className="flex"><span className="w-40 font-semibold text-gray-700">NTN #:</span><span>{formData.ntn}</span></div>
-                    <div className="flex"><span className="w-40 font-semibold text-gray-700">Other Information:</span><span>{formData.otherInformation}</span></div>
-                 </div>
-              </div>
-
-              {/* Table */}
-              <table className="w-full border-collapse border border-gray-800 text-[12px] table-fixed">
-                <thead>
-                  <tr className="bg-gray-100 border-b border-gray-800">
-                    <th className="border-r border-gray-800 py-2 px-2 w-[40%] text-left font-bold uppercase">TEST</th>
-                    <th className="border-r border-gray-800 py-2 px-2 w-[20%] text-center font-bold uppercase">METHOD</th>
-                    <th className="border-r border-gray-800 py-2 px-2 w-[15%] text-center font-bold uppercase">PRICE (PKR)</th>
-                    <th className="border-r border-gray-800 py-2 px-2 w-[10%] text-center font-bold uppercase">No of sample</th>
-                    <th className="py-2 px-2 w-[15%] text-center font-bold uppercase">Amount (PKR)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {chunk.map((item) => (
-                    <tr key={item.id} className="align-top border-b border-gray-300">
-                      <td className="border-r border-gray-800 p-2 break-words whitespace-pre-wrap">{item.test}</td>
-                      <td className="border-r border-gray-800 p-2 text-center break-words whitespace-pre-wrap">{item.method}</td>
-                      <td className="border-r border-gray-800 p-2 text-center">{(Number(item.price) || 0).toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-                      <td className="border-r border-gray-800 p-2 text-center">{item.samples === '' ? 1 : item.samples}</td>
-                      <td className="p-2 text-right font-semibold">{((Number(item.price) || 0) * (item.samples === '' ? 1 : (Number(item.samples) || 0))).toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-                    </tr>
-                  ))}
-                  
-                  {isLastPage && (
-                    <>
-                      {/* Totals Section enclosed in table */}
-                      <tr className="border-t border-gray-800 bg-gray-50">
-                        <td colSpan={4} className="border-r border-gray-800 p-2 text-right font-bold text-gray-700">Total Amount (PKR)</td>
-                        <td className="p-2 text-right font-bold">{totalAmount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-                      </tr>
-                      <tr className="border-t border-gray-300 text-red-600 bg-gray-50">
-                        <td colSpan={4} className="border-r border-gray-800 p-2 text-right font-bold">Discount ({formData.discountPercent || 0}%)</td>
-                        <td className="p-2 text-right font-bold">- {discountAmount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-                      </tr>
-                      <tr className="border-t-2 border-gray-800 bg-gray-100 text-[14px]">
-                        <td colSpan={4} className="border-r border-gray-800 py-2 px-2 text-right font-black text-gray-800">Invoice Amount (PKR)</td>
-                        <td className="py-2 px-2 text-right font-black text-blue-800">{invoiceAmount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-                      </tr>
-                      <tr className="border-t-2 border-gray-800">
-                        <td colSpan={5} className="p-3 font-semibold text-[13px] bg-white">
-                           Amount in words: <span className="font-bold underline decoration-dotted">{amountInWords}</span>
-                        </td>
-                      </tr>
-                    </>
-                  )}
-                </tbody>
-              </table>
-
-              {/* Footer Area */}
-              <div className="absolute bottom-10 left-0 w-full flex flex-col items-center">
-                <div className="w-[80%] flex justify-between border-t border-gray-400 pt-3 text-xs text-gray-500">
-                  <span className="italic tracking-wide">This is a computer generated document and doesn&apos;t need a signature.</span>
-                  <span className="font-bold text-gray-700">Page {pageIndex + 1}/{chunks.length}</span>
-                </div>
-              </div>
-
-            </div>
-          );
-        })}
+          <InvoiceDocumentView
+            formData={formData}
+            items={items}
+            onInvoiceDateChange={(date) => updateField('invoiceDate', date)}
+            isReadOnly={isGenerating}
+          />
         </MobileDocumentViewport>
       </div>
     </div>

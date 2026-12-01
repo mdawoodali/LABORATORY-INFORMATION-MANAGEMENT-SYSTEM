@@ -162,3 +162,31 @@ Executed the full 38-point Addy Osmani web quality audit and pre-launch anti-vib
    - Added explicit `width` and `height` dimensions on logos to eradicate Cumulative Layout Shift (CLS).
    - Dynamic `new Date().getFullYear()` copyright in the footer.
    - Disabled production browser source maps in `next.config.ts`.
+
+
+
+## [2026-12-01] v6.9.0 Exact Backup Parity Across Invoices, Letterheads, & Reports + Report Header Alignment
+
+### Context & Motivations
+1. Invoices and letterheads saved in Desktop `LIMS BACKUP` differed from what was created in the software because:
+   - `cloudSyncEngine.tsx` previously rendered invoices with a legacy hardcoded HTML string (reading mismatched field keys like `applicantName`, `testName`, `noOfSample`, `total`, `discount`) instead of the actual software component.
+   - `cloudSyncEngine.tsx` lacked a letterhead branch, causing letterheads to fall back to `ReportDocumentView`.
+   - `pqs-letterhead/page.tsx` omitted `id={page.id}` on `.pqs-a4-page` and dropped `pages`/stamp/font state on print and silent save.
+   - Direct desktop PDF exports via `saveSilentBackup` did not record a data fingerprint in `sr_synced_receipt_ledger`, so `window.focus` triggered `cloudSyncEngine.tsx` to overwrite the software-generated PDF.
+2. The report header needed `Report #:` positioned directly below the PQS logo on the left, aligned horizontally with `Report Date:` on the right.
+
+### Key Architectural Decisions
+
+1. **Canonical Shared Document Views (`InvoiceDocumentView.tsx`, `LetterheadDocumentView.tsx`):**
+   - Extracted `InvoiceDocumentView` from `src/app/invoice/page.tsx` and `LetterheadDocumentView` + `letterheadAssets.ts` from `src/app/pqs-letterhead/page.tsx`.
+   - Unified `invoice/page.tsx`, `pqs-letterhead/page.tsx`, `pas-report/page.tsx`, `cloudSyncEngine.tsx`, and `/verify/receipt` onto the exact same components.
+
+2. **Deterministic Backup Ledger (`backupLedger.ts` & `exportManager.ts`):**
+   - Added `computeDataFingerprint` using canonical key-sorted JSON serialization so Postgres `jsonb` key reordering never triggers false re-renders.
+   - `saveSilentBackup` now writes `.json` alongside `.pdf` and updates `sr_synced_receipt_ledger` with the exact content hash and file path, preventing `cloudSyncEngine.tsx` from overwriting identical local backups while still syncing remote mobile/web edits.
+
+3. **Letterhead State Persistence (`pqs-letterhead/page.tsx`):**
+   - Added `id={page.id}` and explicit `data-lh-field` attributes, persisted `pages`, `showStamp`, `stampPos`, `stampSize`, `blendMode`, and `activeFont` across auto-save, `handleSilentSave`, `handlePrint`, and `offlineCache`.
+
+4. **Report Header Alignment (`PASHeader.tsx`):**
+   - Moved `Report #:` into a bottom row directly below the PQS logo on the left, horizontally aligned with `Report Date:` on the right.

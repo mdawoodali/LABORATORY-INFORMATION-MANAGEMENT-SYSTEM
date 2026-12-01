@@ -5,6 +5,8 @@ import { supabase } from '@/lib/supabase';
 import { useSearchParams } from 'next/navigation';
 import { ReportFormData, TestRow, ExtraPage, isIso9001ReportLayout } from '@/types';
 import ReportDocumentView from '@/components/report/ReportDocumentView';
+import InvoiceDocumentView, { chunkInvoiceItems, InvoiceFormData, InvoiceItem } from '@/components/invoice/InvoiceDocumentView';
+import LetterheadDocumentView, { LetterheadPageData } from '@/components/letterhead/LetterheadDocumentView';
 import { generateDocumentSeal } from '@/utils/cryptoSeal';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
 import { ShieldCheck, Download, FileWarning, RefreshCw } from 'lucide-react';
@@ -19,14 +21,22 @@ function VerifyPage() {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [computedSeal, setComputedSeal] = useState<string>('');
   const [receiptData, setReceiptData] = useState<{
-    formData: ReportFormData;
+    type?: 'report' | 'invoice' | 'letterhead';
+    formData: ReportFormData & InvoiceFormData;
     tests: TestRow[];
+    items?: InvoiceItem[];
+    pages?: LetterheadPageData[];
+    showStamp?: boolean;
+    stampPos?: { x: number; y: number };
+    stampSize?: { width: number; height: number };
+    blendMode?: string;
+    activeFont?: string;
     sampleImage?: string | null;
     sampleImages?: {id: string, src: string, name?: string}[];
     extraPages?: ExtraPage[];
   } | null>(null);
 
-  const loadDocument = async () => {
+  const loadDocument = React.useCallback(async () => {
     if (!reportNo) {
       setIsLoading(false);
       return;
@@ -64,7 +74,7 @@ function VerifyPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [reportNo]);
 
   useEffect(() => {
     document.title = reportNo 
@@ -73,20 +83,25 @@ function VerifyPage() {
   }, [reportNo]);
 
   useEffect(() => {
-    loadDocument();
-  }, [reportNo]);
+    const timer = setTimeout(() => {
+      void loadDocument();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loadDocument]);
 
   const handleSavePdf = async () => {
     setIsGeneratingPdf(true);
     try {
-      const pages = document.querySelectorAll('.report-a4-page');
+      const docType = receiptData?.type || 'report';
+      const pages = document.querySelectorAll('.report-a4-page, .pqs-a4-page');
       const { createDocumentPdf } = await import('@/utils/pdfGenerator');
       const { pdf } = await createDocumentPdf({
         pages,
         filename: reportNo,
-        type: 'report'
+        type: docType
       });
-      pdf.save(`Report_${reportNo}.pdf`);
+      const prefix = docType === 'invoice' ? 'Invoice' : docType === 'letterhead' ? 'Letterhead' : 'Report';
+      pdf.save(`${prefix}_${reportNo}.pdf`);
     } catch (err) {
       console.error('PDF generation failed:', err);
       alert('Failed to generate PDF. Please try again.');
@@ -109,7 +124,8 @@ function VerifyPage() {
   }
 
   if (receiptData) {
-    const { formData, tests, sampleImage, sampleImages, extraPages } = receiptData;
+    const docType = receiptData.type || 'report';
+    const { formData, tests, items, pages: lhPages, sampleImage, sampleImages, extraPages } = receiptData;
     
     // Support both old sampleImage (single string) and new sampleImages (array)
     const images = sampleImages && sampleImages.length > 0 
@@ -122,15 +138,13 @@ function VerifyPage() {
     const ROWS_PER_PAGE = 8;
     const testList = tests || [];
     const testPagesCount = Math.max(1, Math.ceil(testList.length / ROWS_PER_PAGE));
-    const testChunks: TestRow[][] = [];
-    for (let i = 0; i < testList.length; i += ROWS_PER_PAGE) {
-      testChunks.push(testList.slice(i, i + ROWS_PER_PAGE));
-    }
-    if (testChunks.length === 0) testChunks.push([]);
-
     const sampleImagesCount = hasImages ? 1 : 0;
     const extraPagesCount = extraPages?.length || 0;
-    const totalPages = 1 + testPagesCount + sampleImagesCount + extraPagesCount;
+    const totalPages = docType === 'invoice'
+      ? chunkInvoiceItems(items || []).length
+      : docType === 'letterhead'
+        ? Math.max(1, lhPages?.length || 1)
+        : 1 + testPagesCount + sampleImagesCount + extraPagesCount;
     const activeSeal = computedSeal || urlSeal;
 
     return (
@@ -156,7 +170,9 @@ function VerifyPage() {
               </div>
             </div>
             <div className="text-left sm:text-right shrink-0 border-t sm:border-t-0 pt-2 sm:pt-0 border-emerald-200">
-              <span className="text-xs text-emerald-800 block font-bold">Report #{formData.reportNo}</span>
+              <span className="text-xs text-emerald-800 block font-bold">
+                {docType === 'invoice' ? `Invoice #${formData?.invoiceNo || reportNo}` : docType === 'letterhead' ? `Letterhead #${reportNo}` : `Report #${formData?.reportNo || reportNo}`}
+              </span>
               <span className="text-[11px] text-emerald-600 font-medium">Precision Quality Services</span>
             </div>
           </div>
@@ -185,15 +201,32 @@ function VerifyPage() {
         
         {/* Responsive Fit-to-Screen Document Viewport */}
         <MobileDocumentViewport pageCount={totalPages}>
-          <ReportDocumentView
-            formData={formData}
-            tests={tests}
-            sampleImage={sampleImage}
-            sampleImages={sampleImages}
-            extraPages={extraPages}
-            seal={activeSeal}
-            isReadOnly={true}
-          />
+          {docType === 'invoice' ? (
+            <InvoiceDocumentView
+              formData={{ ...formData, invoiceNo: formData?.invoiceNo || reportNo }}
+              items={items || []}
+              isReadOnly={true}
+            />
+          ) : docType === 'letterhead' ? (
+            <LetterheadDocumentView
+              pages={lhPages || []}
+              showStamp={Boolean(receiptData.showStamp)}
+              stampPos={receiptData.stampPos}
+              stampSize={receiptData.stampSize}
+              blendMode={receiptData.blendMode}
+              activeFont={receiptData.activeFont}
+            />
+          ) : (
+            <ReportDocumentView
+              formData={formData}
+              tests={tests}
+              sampleImage={sampleImage}
+              sampleImages={sampleImages}
+              extraPages={extraPages}
+              seal={activeSeal}
+              isReadOnly={true}
+            />
+          )}
         </MobileDocumentViewport>
 
       </div>

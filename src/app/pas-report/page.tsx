@@ -22,6 +22,7 @@ import { toast } from 'react-hot-toast';
 import { Undo2, Redo2, ZoomIn, ZoomOut, Printer } from 'lucide-react';
 import { generateDocumentSeal } from '@/utils/cryptoSeal';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
+import { parseReceiptDate } from '@/utils/backupLedger';
 
 function EditorContent() {
   const router = useRouter();
@@ -304,17 +305,22 @@ function EditorContent() {
     try {
       // 1. Try to save to DB and offline cache
       const autoBackup = true;
+      const payload = { formData, tests, sampleImages, extraPages };
       if (autoBackup && formData.reportNo) {
         extractAndSaveOptions(formData, 'report');
-        const payload = { formData, tests, sampleImages, extraPages };
-        import('@/utils/offlineCache').then(({ upsertReceiptCache }) => {
-          upsertReceiptCache({ id: formData.reportNo, password: '', data: payload }).catch(() => {});
-        });
-        if (formData.reportNo) supabase.from('receipts').upsert({
-          id: formData.reportNo,
-          password: '',
-          data: payload
-        }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
+        await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
+          upsertReceiptCache({ id: formData.reportNo, password: '', data: payload }).catch(() => {})
+        );
+        try {
+          const { error } = await supabase.from('receipts').upsert({
+            id: formData.reportNo,
+            password: '',
+            data: payload
+          });
+          if (error) console.error("Supabase Error:", error);
+        } catch (cloudErr) {
+          console.warn("Supabase unavailable during report save:", cloudErr);
+        }
       }
 
       // Wait a tick for isGenerating state to apply CSS class hiding handles
@@ -356,7 +362,13 @@ function EditorContent() {
 
         // Save using Tauri natively, or fallback to browser download
         const { saveSilentBackup } = await import('@/utils/exportManager');
-        await saveSilentBackup(formData.reportNo, blob, isSilent, 'report');
+        const targetDate = formData.reportDate ? parseReceiptDate(formData.reportDate) : undefined;
+        await saveSilentBackup(formData.reportNo, blob, isSilent, 'report', targetDate, {
+          id: formData.reportNo,
+          password: '',
+          data: payload
+        });
+        initialStateRef.current = JSON.stringify({ formData, tests, sampleImages, extraPages });
         
         if (!isSilent) {
           setIsSuccess(true);
@@ -384,7 +396,7 @@ function EditorContent() {
   useEffect(() => {
     if (!isLoaded || typeof window === 'undefined') return;
     
-    const currentData = JSON.stringify({ formData, tests, extraPages });
+    const currentData = JSON.stringify({ formData, tests, sampleImages, extraPages });
     
     // Set initial baseline so we don't save immediately on load
     if (lastBackedUpDataRef.current === '') {
@@ -397,11 +409,17 @@ function EditorContent() {
     // Debounce auto-save by 3 seconds of inactivity
     const timer = setTimeout(async () => {
       try {
-        if (formData.reportNo) supabase.from('receipts').upsert({
+        const payload = { formData, tests, sampleImages, extraPages };
+        if (formData.reportNo) {
+          import('@/utils/offlineCache').then(({ upsertReceiptCache }) => {
+            upsertReceiptCache({ id: formData.reportNo, password: '', data: payload }).catch(() => {});
+          });
+          supabase.from('receipts').upsert({
             id: formData.reportNo,
             password: '',
-            data: { formData, tests, sampleImages, extraPages }
+            data: payload
           }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
+        }
           
         lastBackedUpDataRef.current = currentData;
       } catch (e) {
@@ -590,6 +608,7 @@ function EditorContent() {
       }
 
       try {
+        await new Promise(r => setTimeout(r, 150));
         const pages = document.querySelectorAll('.report-a4-page');
         const { createDocumentPdf } = await import('@/utils/pdfGenerator');
         const { blob: pdfBlob } = await createDocumentPdf({
@@ -600,7 +619,12 @@ function EditorContent() {
 
         if (typeof window !== 'undefined' && (window as any).__TAURI__) {
           const { saveSilentBackup } = await import('@/utils/exportManager');
-          await saveSilentBackup(targetId, pdfBlob, true, 'report');
+          const targetDate = formData.reportDate ? parseReceiptDate(formData.reportDate) : undefined;
+          await saveSilentBackup(targetId, pdfBlob, true, 'report', targetDate, {
+            id: targetId,
+            password: '',
+            data: payload
+          });
         }
       } catch (pdfErr) {
         console.warn("Silent PDF backup error:", pdfErr);
