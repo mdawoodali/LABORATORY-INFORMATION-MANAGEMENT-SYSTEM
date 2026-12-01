@@ -193,15 +193,16 @@ function EditorContent() {
           }
 
            
-          setFormData({
+          const newFormData: ReportFormData = {
             ...template.formData,
+            reportLayout: 'v2-iso9001',
             dynamicFields,
             reportNo: String(Math.floor(100000 + Math.random() * 900000)),
-          });
-           
+          };
+          setFormData(newFormData);
           setTests(template.tests);
           sessionStorage.removeItem('sr_template_data');
-          initialStateRef.current = JSON.stringify({ formData: { ...template.formData, dynamicFields, reportNo: String(Math.floor(100000 + Math.random() * 900000)) }, tests: template.tests, sampleImages: [], extraPages: [] });
+          initialStateRef.current = JSON.stringify({ formData: newFormData, tests: template.tests, sampleImages: [], extraPages: [] });
         } catch (e: unknown) {
           console.error('Failed to load template:', e);
         }

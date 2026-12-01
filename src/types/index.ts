@@ -64,6 +64,7 @@ export interface ReportFormData {
   tableHeader6?: string;
   tableHeader7?: string;
   tableLayout?: '7-col' | '5-col';
+  reportLayout?: 'v2-iso9001' | 'legacy';
   footerText: string;
 }
 
@@ -74,6 +75,10 @@ export function is7ColumnReport(data?: Partial<ReportFormData>, tests?: TestRow[
   if (data.tableHeader6 !== undefined || data.tableHeader7 !== undefined) return true;
   if (tests && tests.some(t => t.criteria !== undefined || t.criteriaUnit !== undefined)) return true;
   return false;
+}
+
+export function isIso9001ReportLayout(data?: Partial<ReportFormData>): boolean {
+  return data?.reportLayout === 'v2-iso9001';
 }
 
 export interface Template {
@@ -137,6 +142,7 @@ export const DEFAULT_FORM_DATA: ReportFormData = {
   tableHeader6: 'Unit',
   tableHeader7: 'Result',
   tableLayout: '7-col',
+  reportLayout: 'v2-iso9001',
   status: 'Approved',
   footerText: ''
 };

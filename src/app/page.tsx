@@ -316,6 +316,7 @@ export default function HomePage() {
 
       const duplicatedData = JSON.parse(JSON.stringify(original.data || {}));
       if (duplicatedData.formData) {
+        duplicatedData.formData.reportLayout = 'v2-iso9001';
         if (duplicatedData.formData.reportNo !== undefined) {
           duplicatedData.formData.reportNo = newId;
         }

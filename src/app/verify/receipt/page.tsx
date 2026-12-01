@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useSearchParams } from 'next/navigation';
-import { ReportFormData, TestRow, ExtraPage } from '@/types';
+import { ReportFormData, TestRow, ExtraPage, isIso9001ReportLayout } from '@/types';
 import ReportDocumentView from '@/components/report/ReportDocumentView';
 import { generateDocumentSeal } from '@/utils/cryptoSeal';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
@@ -151,7 +151,7 @@ function VerifyPage() {
                   </span>
                 </div>
                 <p className="text-xs text-emerald-700 mt-0.5">
-                  ISO/IEC 17025 Electronic Audit Trail • Cryptographic Seal: <span className="font-mono font-bold">{activeSeal || 'VERIFIED'}</span>
+                  {isIso9001ReportLayout(formData) ? 'ISO 9001(2015) Certified Audit Trail' : 'ISO/IEC 17025 Electronic Audit Trail'} • Cryptographic Seal: <span className="font-mono font-bold">{activeSeal || 'VERIFIED'}</span>
                 </p>
               </div>
             </div>

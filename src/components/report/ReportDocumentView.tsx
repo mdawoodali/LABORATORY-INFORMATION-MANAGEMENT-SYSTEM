@@ -1,7 +1,7 @@
 "use client";
 
 import React from 'react';
-import { ReportFormData, TestRow, ExtraPage } from '@/types';
+import { ReportFormData, TestRow, ExtraPage, isIso9001ReportLayout } from '@/types';
 import PASHeader from './PASHeader';
 import PASFooter from './PASFooter';
 import PageOneData from './PageOneData';
@@ -51,6 +51,7 @@ export default function ReportDocumentView({
   const sampleImagesCount = hasImages ? 1 : 0;
   const extraPagesCount = extraPages.length;
   const totalPages = 1 + testPagesCount + sampleImagesCount + extraPagesCount;
+  const isIso9001 = isIso9001ReportLayout(formData);
 
   return (
     <>
@@ -64,11 +65,12 @@ export default function ReportDocumentView({
           reportingDate={formData.reportDate || ''} 
           onReportingDateChange={onReportingDateChange}
           seal={seal} 
+          isIso9001={isIso9001}
         />
         <div className="flex-1">
           <PageOneData data={formData} />
         </div>
-        <PASFooter pageNum={1} totalPages={totalPages} seal={seal} />
+        <PASFooter pageNum={1} totalPages={totalPages} seal={seal} isIso9001={isIso9001} />
       </div>
 
       {/* TEST PAGES (Dynamically chunked into 8 tests per page) */}
@@ -83,6 +85,7 @@ export default function ReportDocumentView({
             reportingDate={formData.reportDate || ''} 
             onReportingDateChange={onReportingDateChange}
             seal={seal} 
+            isIso9001={isIso9001}
           />
           <div className="flex-1">
             <TestTable 
@@ -92,7 +95,7 @@ export default function ReportDocumentView({
               isLastPage={index === testChunks.length - 1}
             />
           </div>
-          <PASFooter pageNum={2 + index} totalPages={totalPages} seal={seal} />
+          <PASFooter pageNum={2 + index} totalPages={totalPages} seal={seal} isIso9001={isIso9001} />
         </div>
       ))}
 
@@ -107,6 +110,7 @@ export default function ReportDocumentView({
             reportingDate={formData.reportDate || ''} 
             onReportingDateChange={onReportingDateChange}
             seal={seal} 
+            isIso9001={isIso9001}
           />
           <div className="flex-1 flex flex-col px-10">
             <div className="flex-1 w-full relative">
@@ -123,7 +127,7 @@ export default function ReportDocumentView({
               ))}
             </div>
           </div>
-          <PASFooter pageNum={1 + testPagesCount + 1} totalPages={totalPages} seal={seal} />
+          <PASFooter pageNum={1 + testPagesCount + 1} totalPages={totalPages} seal={seal} isIso9001={isIso9001} />
         </div>
       )}
 
@@ -141,6 +145,7 @@ export default function ReportDocumentView({
               reportingDate={formData.reportDate || ''} 
               onReportingDateChange={onReportingDateChange}
               seal={seal} 
+              isIso9001={isIso9001}
             />
             <div className="flex-1 flex flex-col px-10 relative">
               {page.image && (
@@ -158,7 +163,7 @@ export default function ReportDocumentView({
                 </div>
               )}
             </div>
-            <PASFooter pageNum={pageNum} totalPages={totalPages} seal={seal} />
+            <PASFooter pageNum={pageNum} totalPages={totalPages} seal={seal} isIso9001={isIso9001} />
           </div>
         );
       })}

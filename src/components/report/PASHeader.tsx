@@ -11,6 +11,7 @@ export interface PASHeaderProps {
   onReportingDateChange?: (date: string) => void;
   seal?: string;
   password?: string;
+  isIso9001?: boolean;
 }
 
 const convertDate = (d: string) => {
@@ -24,7 +25,8 @@ export default function PASHeader({
   reportNo,
   reportingDate,
   onReportingDateChange,
-  seal
+  seal,
+  isIso9001 = false
 }: PASHeaderProps) {
   const sealParam = seal ? `&seal=${seal}` : '';
   const verifyUrl = `https://limsreportgenerator.vercel.app/verify/receipt?id=${reportNo}${sealParam}`;
@@ -33,18 +35,24 @@ export default function PASHeader({
     <div className="flex justify-between items-start mb-6 border-b-2 border-gray-800 pb-4 px-10 pt-6">
       <div className="flex items-center gap-3 shrink-0">
         <PQSLogoImage className="w-[90px] h-[90px] object-contain" />
-        <div className="flex flex-col">
-          <PQSWordmark className="mb-2" />
-          <div className="text-xs text-gray-500 mt-1">
-            R-332/9, Dastagir, F.B Area, Karachi, 75950.
+        {isIso9001 ? (
+          <div className="flex items-center h-[90px]">
+            <PQSWordmark />
           </div>
-          <div className="text-xs text-gray-500 mt-0.5">
-            Contact: 03322673373
+        ) : (
+          <div className="flex flex-col">
+            <PQSWordmark className="mb-2" />
+            <div className="text-xs text-gray-500 mt-1">
+              R-332/9, Dastagir, F.B Area, Karachi, 75950.
+            </div>
+            <div className="text-xs text-gray-500 mt-0.5">
+              Contact: 03322673373
+            </div>
+            <div className="text-xs text-gray-500 mt-0.5">
+              Email: precisionqualityserviceslabs@gmail.com
+            </div>
           </div>
-          <div className="text-xs text-gray-500 mt-0.5">
-            Email: precisionqualityserviceslabs@gmail.com
-          </div>
-        </div>
+        )}
       </div>
       
       <div className="text-right flex flex-col items-end">

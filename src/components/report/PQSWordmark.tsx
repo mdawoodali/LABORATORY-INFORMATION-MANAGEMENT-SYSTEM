@@ -15,7 +15,7 @@ export default function PQSWordmark({ className = "", style, width = 240, height
       width={width}
       height={height}
       className={`object-contain max-w-none shrink-0 ${className}`} 
-      style={{ height: `${height}px`, objectFit: "contain", ...style }} 
+      style={{ height: `${height}px`, width: "auto", objectFit: "contain", ...style }} 
     />
   ); 
 }
