@@ -70,7 +70,7 @@ export default function ReportDocumentView({
         <div className="flex-1">
           <PageOneData data={formData} />
         </div>
-        <PASFooter pageNum={1} totalPages={totalPages} seal={seal} isIso9001={isIso9001} />
+        <PASFooter pageNum={1} totalPages={totalPages} isIso9001={isIso9001} />
       </div>
 
       {/* TEST PAGES (Dynamically chunked into 8 tests per page) */}
@@ -95,7 +95,7 @@ export default function ReportDocumentView({
               isLastPage={index === testChunks.length - 1}
             />
           </div>
-          <PASFooter pageNum={2 + index} totalPages={totalPages} seal={seal} isIso9001={isIso9001} />
+          <PASFooter pageNum={2 + index} totalPages={totalPages} isIso9001={isIso9001} />
         </div>
       ))}
 
@@ -127,7 +127,7 @@ export default function ReportDocumentView({
               ))}
             </div>
           </div>
-          <PASFooter pageNum={1 + testPagesCount + 1} totalPages={totalPages} seal={seal} isIso9001={isIso9001} />
+          <PASFooter pageNum={1 + testPagesCount + 1} totalPages={totalPages} isIso9001={isIso9001} />
         </div>
       )}
 
@@ -163,7 +163,7 @@ export default function ReportDocumentView({
                 </div>
               )}
             </div>
-            <PASFooter pageNum={pageNum} totalPages={totalPages} seal={seal} isIso9001={isIso9001} />
+            <PASFooter pageNum={pageNum} totalPages={totalPages} isIso9001={isIso9001} />
           </div>
         );
       })}
