@@ -12,7 +12,7 @@ export interface PASFooterProps {
 export default function PASFooter({ pageNum, totalPages, isIso9001 = false }: PASFooterProps) {
   if (isIso9001) {
     return (
-      <div className="absolute bottom-6 left-0 w-full flex flex-col items-center">
+      <div data-report-footer="true" className="absolute bottom-6 left-0 w-full flex flex-col items-center">
         <div className="w-[85%] flex justify-between items-center border-t border-gray-400 pt-2.5 text-xs text-gray-500">
           <div className="flex items-center gap-3">
             <img
@@ -49,7 +49,7 @@ export default function PASFooter({ pageNum, totalPages, isIso9001 = false }: PA
   }
 
   return (
-    <div className="absolute bottom-10 left-0 w-full flex flex-col items-center">
+    <div data-report-footer="true" className="absolute bottom-10 left-0 w-full flex flex-col items-center">
       <div className="w-[85%] flex justify-between items-center border-t border-gray-400 pt-3 text-xs text-gray-500">
         <div className="flex flex-col text-left">
           <span className="italic tracking-wide">This is a computer generated document and doesn&apos;t need a signature.</span>

@@ -190,3 +190,21 @@ Executed the full 38-point Addy Osmani web quality audit and pre-launch anti-vib
 
 4. **Report Header Alignment (`PASHeader.tsx`):**
    - Moved `Report #:` into a bottom row directly below the PQS logo on the left, horizontally aligned with `Report Date:` on the right.
+
+
+## [2026-12-01] v6.9.2 Footer-Safe Dynamic Test Table Pagination & Spacing
+
+### Context & Motivations
+Reports with 8 multi-line test rows (including `#758467` and `#286559`) overflowed the A4 page body and collided with `PASFooter` because `ReportDocumentView` hardcoded `ROWS_PER_PAGE = 8` and `TestTable` used a fixed `py-6` (48px vertical padding per row) without accounting for wrapped lines, `sampleDetails`, `remarks`, or `END OF REPORT` spacing.
+
+### Key Architectural Decisions
+1. **Adaptive Cell Spacing & Pagination (`reportPagination.ts`):**
+   - Keeps every font size strictly untouched (`15px` 5-col, `13px` 7-col, `14px` details, `13px` remarks, `16px` `END OF REPORT`).
+   - Adjusts per-page cell vertical padding (`18px` down to `8px` for 5-col; `14px` down to `8px` for 7-col) so rows fit cleanly on a single page whenever possible while preserving generous spacing between rows and above the footer.
+   - Splits cleanly onto continuation pages only when rows + `Remarks` + `END OF REPORT` exceed the footer-safe budget (`710px` for ISO 9001, `725px` for legacy), never leaving `Remarks`/`END OF REPORT` orphaned on an empty page.
+2. **Real DOM Clearance Guard (`ReportDocumentView.tsx`):**
+   - Measures unscaled distance between the bottom of `[data-test-content]` and the top of `[data-report-footer]` in `useLayoutEffect`, automatically tightening padding or spilling the trailing row to the next page if clearance ever drops below `28px`.
+3. **Word-Safe Table Borders (`TestTable.tsx`):**
+   - Added `whitespace-pre-wrap break-words align-middle` to all `<th>` and `<td>` cells so long values never cross column borders or touch lines.
+4. **Backup Ledger Layout Bump (`backupLedger.ts`):**
+   - Bumped fingerprint prefix to `v3:` so desktop `LIMS BACKUP` automatically refreshes recent reports (`#758467`, `#286559`) with the updated layout and `ISO 9001(2015) CERTIFIED` footer.

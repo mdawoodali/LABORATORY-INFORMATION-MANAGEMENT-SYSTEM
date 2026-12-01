@@ -1,7 +1,7 @@
 const LEDGER_STORAGE_KEY = 'sr_synced_receipt_ledger';
 
 export interface SyncedLedgerEntry {
-  v: 2;
+  v: 3;
   hash: string;
   path?: string;
 }
@@ -45,7 +45,7 @@ export function computeDataFingerprint(data: unknown): string {
     h2 ^= ch + i;
     h2 = Math.imul(h2, 0x85ebca6b);
   }
-  return `v2:${(h1 >>> 0).toString(16)}-${(h2 >>> 0).toString(16)}-${str.length}`;
+  return `v3:${(h1 >>> 0).toString(16)}-${(h2 >>> 0).toString(16)}-${str.length}`;
 }
 
 /**
@@ -113,7 +113,7 @@ export function getSyncedLedgerEntry(
   id: string
 ): SyncedLedgerEntry | null {
   const entry = ledger[id];
-  if (entry && typeof entry === 'object' && entry.v === 2 && typeof entry.hash === 'string') {
+  if (entry && typeof entry === 'object' && entry.v === 3 && typeof entry.hash === 'string') {
     return entry;
   }
   return null;
@@ -123,7 +123,7 @@ export function recordSyncedLedgerEntry(id: string, data: unknown, filePath?: st
   if (!id || typeof window === 'undefined') return;
   const ledger = loadSyncedLedger();
   ledger[id] = {
-    v: 2,
+    v: 3,
     hash: computeDataFingerprint(data),
     path: filePath,
   };

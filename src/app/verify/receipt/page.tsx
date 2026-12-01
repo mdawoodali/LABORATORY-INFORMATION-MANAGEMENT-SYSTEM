@@ -8,6 +8,7 @@ import ReportDocumentView from '@/components/report/ReportDocumentView';
 import InvoiceDocumentView, { chunkInvoiceItems, InvoiceFormData, InvoiceItem } from '@/components/invoice/InvoiceDocumentView';
 import LetterheadDocumentView, { LetterheadPageData } from '@/components/letterhead/LetterheadDocumentView';
 import { generateDocumentSeal } from '@/utils/cryptoSeal';
+import { paginateReportTests } from '@/utils/reportPagination';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
 import { ShieldCheck, Download, FileWarning, RefreshCw } from 'lucide-react';
 
@@ -19,6 +20,7 @@ function VerifyPage() {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [renderedPageCount, setRenderedPageCount] = useState<number | null>(null);
   const [computedSeal, setComputedSeal] = useState<string>('');
   const [receiptData, setReceiptData] = useState<{
     type?: 'report' | 'invoice' | 'letterhead';
@@ -135,16 +137,15 @@ function VerifyPage() {
         : [];
     
     const hasImages = images.length > 0;
-    const ROWS_PER_PAGE = 8;
     const testList = tests || [];
-    const testPagesCount = Math.max(1, Math.ceil(testList.length / ROWS_PER_PAGE));
+    const testPagesCount = Math.max(1, paginateReportTests(testList, formData).length);
     const sampleImagesCount = hasImages ? 1 : 0;
     const extraPagesCount = extraPages?.length || 0;
     const totalPages = docType === 'invoice'
       ? chunkInvoiceItems(items || []).length
       : docType === 'letterhead'
         ? Math.max(1, lhPages?.length || 1)
-        : 1 + testPagesCount + sampleImagesCount + extraPagesCount;
+        : (renderedPageCount ?? (1 + testPagesCount + sampleImagesCount + extraPagesCount));
     const activeSeal = computedSeal || urlSeal;
 
     return (
@@ -224,6 +225,7 @@ function VerifyPage() {
               sampleImages={sampleImages}
               extraPages={extraPages}
               seal={activeSeal}
+              onPageCountChange={setRenderedPageCount}
               isReadOnly={true}
             />
           )}

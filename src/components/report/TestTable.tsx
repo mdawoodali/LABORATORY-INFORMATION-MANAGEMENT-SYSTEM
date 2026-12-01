@@ -1,22 +1,32 @@
 import React from 'react';
 import { TestRow, ReportFormData, is7ColumnReport } from '@/types';
 
-export default function TestTable({ 
-  tests, 
+export default function TestTable({
+  tests,
   data,
   isFirstPage = true,
-  isLastPage = true
-}: { 
-  tests: TestRow[], 
-  data: ReportFormData,
-  isFirstPage?: boolean,
-  isLastPage?: boolean
+  isLastPage = true,
+  cellPaddingY,
+  endGapPx = 32,
+  forceIs7Col,
+}: {
+  tests: TestRow[];
+  data: ReportFormData;
+  isFirstPage?: boolean;
+  isLastPage?: boolean;
+  cellPaddingY?: number;
+  endGapPx?: number;
+  forceIs7Col?: boolean;
 }) {
-  const is7Col = is7ColumnReport(data, tests);
+  const is7Col = forceIs7Col !== undefined ? forceIs7Col : is7ColumnReport(data, tests);
+  const padY = cellPaddingY ?? (is7Col ? 14 : 18);
+  const cellPadStyle: React.CSSProperties = {
+    paddingTop: `${padY}px`,
+    paddingBottom: `${padY}px`,
+  };
 
   return (
-    <div className="flex flex-col px-10 pt-4 font-sans mb-8" style={{ fontSize: '14px' }}>
-      
+    <div data-test-content="true" className="flex flex-col px-10 pt-4 font-sans mb-0" style={{ fontSize: '14px' }}>
       {/* Test Conducted / Sample Details */}
       {isFirstPage && (
         <div className="mb-4">
@@ -28,7 +38,7 @@ export default function TestTable({
             <span className="font-bold underline">Sample  Details</span>
             <span className="font-bold ml-1">:</span>
           </div>
-          <div className="mt-0.5" style={{ lineHeight: '2' }}>
+          <div className="mt-0.5 whitespace-pre-wrap break-words" style={{ lineHeight: '2' }}>
             {data.sampleDetails}
           </div>
         </div>
@@ -42,28 +52,28 @@ export default function TestTable({
       )}
 
       {/* Main Table */}
-      <table 
-        className={`w-full border-collapse text-center table-fixed ${isFirstPage ? 'mt-2' : 'mt-10'}`} 
+      <table
+        className={`w-full border-collapse text-center table-fixed ${isFirstPage ? 'mt-2' : 'mt-4'}`}
         style={{ fontSize: is7Col ? '13px' : '15px' }}
       >
         <thead>
           {is7Col ? (
             <tr>
-              <th className="border border-black px-1.5 py-3 font-bold text-center" style={{ width: '22%' }}>{data.tableHeader1 || 'Test'}</th>
-              <th className="border border-black px-1.5 py-3 font-bold text-center" style={{ width: '18%' }}>{data.tableHeader2 || 'Test Method'}</th>
-              <th className="border border-black px-1.5 py-3 font-bold text-center" style={{ width: '12%' }}>{data.tableHeader3 || 'Value'}</th>
-              <th className="border border-black px-1.5 py-3 font-bold text-center" style={{ width: '10%' }}>{data.tableHeader4 || 'Unit'}</th>
-              <th className="border border-black px-1.5 py-3 font-bold text-center" style={{ width: '14%' }}>{data.tableHeader5 || 'Criteria'}</th>
-              <th className="border border-black px-1.5 py-3 font-bold text-center" style={{ width: '10%' }}>{data.tableHeader6 || 'Unit'}</th>
-              <th className="border border-black px-1.5 py-3 font-bold text-center" style={{ width: '14%' }}>{data.tableHeader7 || 'Result'}</th>
+              <th className="border border-black px-1.5 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '22%', ...cellPadStyle }}>{data.tableHeader1 || 'Test'}</th>
+              <th className="border border-black px-1.5 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '18%', ...cellPadStyle }}>{data.tableHeader2 || 'Test Method'}</th>
+              <th className="border border-black px-1.5 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '12%', ...cellPadStyle }}>{data.tableHeader3 || 'Value'}</th>
+              <th className="border border-black px-1.5 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '10%', ...cellPadStyle }}>{data.tableHeader4 || 'Unit'}</th>
+              <th className="border border-black px-1.5 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '14%', ...cellPadStyle }}>{data.tableHeader5 || 'Criteria'}</th>
+              <th className="border border-black px-1.5 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '10%', ...cellPadStyle }}>{data.tableHeader6 || 'Unit'}</th>
+              <th className="border border-black px-1.5 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '14%', ...cellPadStyle }}>{data.tableHeader7 || 'Result'}</th>
             </tr>
           ) : (
             <tr>
-              <th className="border border-black px-2 py-6 font-bold text-center" style={{ width: '25%' }}>{data.tableHeader1 || 'Test'}</th>
-              <th className="border border-black px-2 py-6 font-bold text-center" style={{ width: '20%' }}>{data.tableHeader2 || 'Test Method'}</th>
-              <th className="border border-black px-2 py-6 font-bold text-center" style={{ width: '15%' }}>{data.tableHeader3 || 'Value'}</th>
-              <th className="border border-black px-2 py-6 font-bold text-center" style={{ width: '15%' }}>{data.tableHeader4 || 'Unit'}</th>
-              <th className="border border-black px-2 py-6 font-bold text-center" style={{ width: '25%' }}>{data.tableHeader5 || 'Result'}</th>
+              <th className="border border-black px-2 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '25%', ...cellPadStyle }}>{data.tableHeader1 || 'Test'}</th>
+              <th className="border border-black px-2 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '20%', ...cellPadStyle }}>{data.tableHeader2 || 'Test Method'}</th>
+              <th className="border border-black px-2 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '15%', ...cellPadStyle }}>{data.tableHeader3 || 'Value'}</th>
+              <th className="border border-black px-2 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '15%', ...cellPadStyle }}>{data.tableHeader4 || 'Unit'}</th>
+              <th className="border border-black px-2 font-bold text-center align-middle whitespace-pre-wrap break-words" style={{ width: '25%', ...cellPadStyle }}>{data.tableHeader5 || 'Result'}</th>
             </tr>
           )}
         </thead>
@@ -71,21 +81,21 @@ export default function TestTable({
           {tests.map((test, idx) => (
             is7Col ? (
               <tr key={test.id || idx}>
-                <td className="border border-black px-1.5 py-3.5 text-center whitespace-pre-wrap break-words">{test.test || '-'}</td>
-                <td className="border border-black px-1.5 py-3.5 text-center whitespace-pre-wrap break-words">{test.method || '-'}</td>
-                <td className="border border-black px-1.5 py-3.5 text-center whitespace-pre-wrap break-words">{test.value || '-'}</td>
-                <td className="border border-black px-1.5 py-3.5 text-center whitespace-pre-wrap break-words">{test.unit || '-'}</td>
-                <td className="border border-black px-1.5 py-3.5 text-center whitespace-pre-wrap break-words">{test.criteria || '-'}</td>
-                <td className="border border-black px-1.5 py-3.5 text-center whitespace-pre-wrap break-words">{test.criteriaUnit || '-'}</td>
-                <td className="border border-black px-1.5 py-3.5 text-center font-bold break-words">{test.result || '-'}</td>
+                <td className="border border-black px-1.5 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.test || '-'}</td>
+                <td className="border border-black px-1.5 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.method || '-'}</td>
+                <td className="border border-black px-1.5 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.value || '-'}</td>
+                <td className="border border-black px-1.5 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.unit || '-'}</td>
+                <td className="border border-black px-1.5 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.criteria || '-'}</td>
+                <td className="border border-black px-1.5 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.criteriaUnit || '-'}</td>
+                <td className="border border-black px-1.5 text-center align-middle font-bold whitespace-pre-wrap break-words" style={cellPadStyle}>{test.result || '-'}</td>
               </tr>
             ) : (
               <tr key={test.id || idx}>
-                <td className="border border-black px-2 py-6 text-center whitespace-pre-wrap">{test.test || '-'}</td>
-                <td className="border border-black px-2 py-6 text-center whitespace-pre-wrap">{test.method || '-'}</td>
-                <td className="border border-black px-2 py-6 text-center whitespace-pre-wrap">{test.value || '-'}</td>
-                <td className="border border-black px-2 py-6 text-center whitespace-pre-wrap">{test.unit || '-'}</td>
-                <td className="border border-black px-2 py-6 text-center">{test.result || '-'}</td>
+                <td className="border border-black px-2 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.test || '-'}</td>
+                <td className="border border-black px-2 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.method || '-'}</td>
+                <td className="border border-black px-2 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.value || '-'}</td>
+                <td className="border border-black px-2 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.unit || '-'}</td>
+                <td className="border border-black px-2 text-center align-middle whitespace-pre-wrap break-words" style={cellPadStyle}>{test.result || '-'}</td>
               </tr>
             )
           ))}
@@ -94,7 +104,7 @@ export default function TestTable({
 
       {/* Remarks */}
       {isLastPage && data.remarks && (
-        <div className="mt-4 text-[13px]">
+        <div className="mt-4 text-[13px] whitespace-pre-wrap break-words">
           <span className="font-bold mr-2">Remarks:</span>
           <span className="font-bold underline underline-offset-[3px] decoration-solid">{data.remarks}</span>
         </div>
@@ -102,7 +112,7 @@ export default function TestTable({
 
       {/* End of Report Marker */}
       {isLastPage && (
-        <div className="w-full flex items-center justify-center mt-12 mb-4">
+        <div className="w-full flex items-center justify-center mb-0" style={{ marginTop: `${endGapPx}px` }}>
           <div className="flex-1 border-b-[2px] border-black mr-4"></div>
           <div className="font-bold tracking-widest text-gray-800 whitespace-nowrap text-[16px]">
             END OF REPORT
@@ -110,7 +120,6 @@ export default function TestTable({
           <div className="flex-1 border-b-[2px] border-black ml-4"></div>
         </div>
       )}
-
     </div>
   );
 }

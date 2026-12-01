@@ -23,6 +23,7 @@ import { Undo2, Redo2, ZoomIn, ZoomOut, Printer } from 'lucide-react';
 import { generateDocumentSeal } from '@/utils/cryptoSeal';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
 import { parseReceiptDate } from '@/utils/backupLedger';
+import { paginateReportTests } from '@/utils/reportPagination';
 
 function EditorContent() {
   const router = useRouter();
@@ -167,14 +168,9 @@ function EditorContent() {
       : (brandSettings.companyName || "Report Editor | PQS LIMS");
   }, [formData.reportNo, brandSettings.companyName]);
 
-  const ROWS_PER_PAGE = 8;
-  const testPagesCount = Math.max(1, Math.ceil(tests.length / ROWS_PER_PAGE));
-  const testChunks = [];
-  for (let i = 0; i < tests.length; i += ROWS_PER_PAGE) {
-    testChunks.push(tests.slice(i, i + ROWS_PER_PAGE));
-  }
-  if (testChunks.length === 0) testChunks.push([]);
-  const totalPages = 1 + testPagesCount + (sampleImages.length > 0 ? 1 : 0) + extraPages.length;
+  const [renderedPageCount, setRenderedPageCount] = useState<number | null>(null);
+  const testPagesCount = Math.max(1, paginateReportTests(tests, formData).length);
+  const totalPages = renderedPageCount ?? (1 + testPagesCount + (sampleImages.length > 0 ? 1 : 0) + extraPages.length);
 
   // Load template or existing report
   useEffect(() => {
@@ -806,6 +802,7 @@ function EditorContent() {
             extraPages={extraPages}
             seal={seal}
             onReportingDateChange={(date) => updateField('reportDate', date)}
+            onPageCountChange={setRenderedPageCount}
             isReadOnly={isGenerating}
           />
         </MobileDocumentViewport>
