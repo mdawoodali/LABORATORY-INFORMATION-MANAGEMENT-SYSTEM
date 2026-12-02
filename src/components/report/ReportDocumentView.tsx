@@ -63,6 +63,7 @@ export default function ReportDocumentView({
       JSON.stringify({
         tests: testList,
         sampleDetails: formData.sampleDetails || '',
+        hideTestConducted: Boolean(formData.hideTestConducted),
         remarks: formData.remarks || '',
         footerText: formData.footerText || '',
         tableLayout: formData.tableLayout || '',
@@ -78,6 +79,7 @@ export default function ReportDocumentView({
     [
       testList,
       formData.sampleDetails,
+      formData.hideTestConducted,
       formData.remarks,
       formData.footerText,
       formData.tableLayout,

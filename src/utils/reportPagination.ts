@@ -111,7 +111,8 @@ function estimatePageContentHeight(
     const sampleDetailsLines = data.sampleDetails?.trim()
       ? estimateCellLines(data.sampleDetails, 72)
       : 0;
-    height += 49 + (sampleDetailsLines > 0 ? sampleDetailsLines * 21 + 2 : 0) + 30 + 8;
+    const headerBlockPx = data.hideTestConducted ? 27 : 49;
+    height += headerBlockPx + (sampleDetailsLines > 0 ? sampleDetailsLines * 21 + 2 : 0) + 30 + 8;
   } else {
     height += 8;
   }

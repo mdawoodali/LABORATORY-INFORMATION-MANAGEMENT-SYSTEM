@@ -440,7 +440,7 @@ function EditorContent() {
     return () => clearTimeout(timer);
   }, [isLoaded, formData, tests, extraPages, sampleImages]);
 
-  const updateField = (field: keyof ReportFormData, value: string) => {
+  const updateField = <K extends keyof ReportFormData>(field: K, value: ReportFormData[K]) => {
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 

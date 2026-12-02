@@ -30,11 +30,13 @@ export default function TestTable({
       {/* Test Conducted / Sample Details */}
       {isFirstPage && (
         <div className="mb-2">
-          <div className="flex" style={{ lineHeight: '1.5' }}>
-            <span className="font-bold underline" style={{ width: '130px' }}>Test Conducted</span>
-            <span className="font-bold">:</span>
-          </div>
-          <div className="mt-0.5" style={{ lineHeight: '1.4' }}>
+          {!data.hideTestConducted && (
+            <div className="flex" style={{ lineHeight: '1.5' }}>
+              <span className="font-bold underline" style={{ width: '130px' }}>Test Conducted</span>
+              <span className="font-bold">:</span>
+            </div>
+          )}
+          <div className={data.hideTestConducted ? '' : 'mt-0.5'} style={{ lineHeight: '1.4' }}>
             <span className="font-bold underline">Sample  Details</span>
             <span className="font-bold ml-1">:</span>
           </div>

@@ -69,6 +69,7 @@ export interface ReportFormData {
   sampleReportingDate: string;
   careLabelSymbols: string;
   sampleDetails: string;
+  hideTestConducted?: boolean;
   remarks?: string;
   tableHeader1: string;
   tableHeader2: string;

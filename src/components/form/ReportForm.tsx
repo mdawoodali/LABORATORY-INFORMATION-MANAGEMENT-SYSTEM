@@ -5,7 +5,7 @@ import DropdownInput from './DropdownInput';
 
 interface ReportFormProps {
   formData: ReportFormData;
-  updateField: (field: keyof ReportFormData, value: string) => void;
+  updateField: <K extends keyof ReportFormData>(field: K, value: ReportFormData[K]) => void;
   tests: TestRow[];
   addTest: () => void;
   updateTest: (id: string, field: keyof TestRow, value: string) => void;
@@ -208,6 +208,29 @@ export default function ReportForm({
           {isPage2TestsOpen && (
             <>
           <div className="grid grid-cols-2 gap-3 mb-4">
+            <div className="col-span-2 flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+              <span className={`font-semibold ${formData.hideTestConducted ? 'text-slate-400 line-through' : 'text-slate-700'}`}>
+                Test Conducted :
+              </span>
+              {formData.hideTestConducted ? (
+                <button
+                  type="button"
+                  onClick={() => updateField('hideTestConducted', false)}
+                  className="inline-flex items-center gap-1 rounded bg-blue-50 px-2.5 py-1 font-semibold text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors"
+                >
+                  <Plus size={12} /> Add Back
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => updateField('hideTestConducted', true)}
+                  className="inline-flex items-center gap-1 rounded bg-red-50 px-2.5 py-1 font-semibold text-red-600 border border-red-200 hover:bg-red-100 transition-colors"
+                  title="Remove Test Conducted from report"
+                >
+                  <Trash2 size={12} /> Remove
+                </button>
+              )}
+            </div>
             <div className="col-span-2">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Testing Sentence</label>
                 <DropdownInput
