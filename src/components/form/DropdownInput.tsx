@@ -1,7 +1,7 @@
 /* eslint-disable */
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Plus, X, Trash2 } from 'lucide-react';
-import { pushGlobalSettings } from '@/lib/sync';
+import { saveOptionToLocalStorage, pushGlobalSettings } from '@/lib/sync';
 
 interface DropdownInputProps {
   value: string;
@@ -41,34 +41,43 @@ export default function DropdownInput({
 
   const effectiveMultiline = multiline || isMultiline || Boolean(value && value.includes('\n'));
 
+  const storageKey = `sr_options_${fieldKey.trim().toLowerCase()}`;
+  const defaultOptionsKey = JSON.stringify(defaultOptions || []);
+
   // Load options from localStorage on mount and when fieldKey changes
   useEffect(() => {
-    const saved = localStorage.getItem(`sr_options_${fieldKey.trim().toLowerCase()}`);
+    const fallback: string[] = JSON.parse(defaultOptionsKey);
+    const saved = localStorage.getItem(storageKey);
     if (saved) {
       try {
-        setOptions(JSON.parse(saved));
+        const parsed = JSON.parse(saved);
+        setOptions(Array.isArray(parsed) ? parsed : fallback);
       } catch {
         console.error("Failed to parse options for", fieldKey);
-        setOptions(defaultOptions || []);
+        setOptions(fallback);
       }
     } else {
-      setOptions(defaultOptions || []);
+      setOptions(fallback);
     }
-  }, [fieldKey, defaultOptions]);
+  }, [fieldKey, storageKey, defaultOptionsKey]);
 
   // Listen for sync updates
   useEffect(() => {
     const handleSync = () => {
-      const saved = localStorage.getItem(`sr_options_${fieldKey.trim().toLowerCase()}`);
+      const fallback: string[] = JSON.parse(defaultOptionsKey);
+      const saved = localStorage.getItem(storageKey);
       if (saved) {
-        try { setOptions(JSON.parse(saved)); } catch {}
+        try {
+          const parsed = JSON.parse(saved);
+          setOptions(Array.isArray(parsed) ? parsed : fallback);
+        } catch {}
       } else {
-        setOptions(defaultOptions || []);
+        setOptions(fallback);
       }
     };
     window.addEventListener('local-storage-synced', handleSync);
     return () => window.removeEventListener('local-storage-synced', handleSync);
-  }, [fieldKey, defaultOptions]);
+  }, [storageKey, defaultOptionsKey]);
 
   // Click outside to close
   useEffect(() => {
@@ -145,17 +154,13 @@ export default function DropdownInput({
   const saveNewOption = (newVal: string) => {
     const trimmed = newVal.trim();
     if (!trimmed) return;
-    
-    let newOptions = [...options];
-    if (!newOptions.includes(trimmed)) {
-      newOptions = [trimmed, ...newOptions];
-      setOptions(newOptions);
-      localStorage.setItem(`sr_options_${fieldKey.trim().toLowerCase()}`, JSON.stringify(newOptions));
-      pushGlobalSettings();
-    }
-    
+
+    const updatedOptions = saveOptionToLocalStorage(fieldKey, trimmed, defaultOptions);
+    setOptions(updatedOptions);
+
     onChange(trimmed);
     setIsOpen(false);
+    setIsAddingInline(false);
   };
 
   const handleSelect = (option: string) => {
@@ -177,7 +182,7 @@ export default function DropdownInput({
   };
 
   const safeVal = value || '';
-  const exactMatch = options.find(o => o.toLowerCase() === safeVal.trim().toLowerCase());
+  const exactMatch = options.find(o => o.trim() === safeVal.trim());
   const showCreateNew = safeVal.trim().length > 0 && !exactMatch;
   const lineCount = Math.max(1, safeVal.split('\n').length);
 
@@ -279,6 +284,7 @@ export default function DropdownInput({
           ) : (
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 if (safeVal.trim() && showCreateNew) {
                   saveNewOption(safeVal);
@@ -287,7 +293,7 @@ export default function DropdownInput({
                   setInlineText('');
                 }
               }}
-              className="w-full text-left px-3 py-2 text-sm text-blue-600 hover:bg-blue-50 font-medium flex items-center gap-2 border-b border-slate-100 transition-colors"
+              className="sticky top-0 z-10 w-full text-left px-3 py-2 text-sm text-blue-600 bg-white hover:bg-blue-50 font-medium flex items-center gap-2 border-b border-slate-100 transition-colors"
             >
               <Plus size={14} /> {safeVal.trim() && showCreateNew ? `Create new "${safeVal.trim().length > 25 ? safeVal.trim().slice(0, 25).replace(/\n/g, ' ') + '...' : safeVal.trim().replace(/\n/g, ' ')}"` : 'Create new option...'}
             </button>
@@ -312,8 +318,9 @@ export default function DropdownInput({
                     e.stopPropagation();
                     const updated = options.filter(o => o !== opt);
                     setOptions(updated);
-                    localStorage.setItem(`sr_options_${fieldKey.trim().toLowerCase()}`, JSON.stringify(updated));
-                    pushGlobalSettings();
+                    localStorage.setItem(storageKey, JSON.stringify(updated));
+                    window.dispatchEvent(new Event('local-storage-synced'));
+                    pushGlobalSettings([storageKey]);
                   }}
                   className="text-slate-300 hover:text-red-600 opacity-0 group-hover/item:opacity-100 p-1 rounded transition-all shrink-0 ml-2"
                   title="Remove saved option"

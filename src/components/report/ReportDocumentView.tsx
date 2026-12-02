@@ -22,8 +22,8 @@ export interface ReportDocumentViewProps {
   isReadOnly?: boolean;
 }
 
-const MIN_FOOTER_CLEARANCE_PX = 28;
-const MIN_RUNTIME_CELL_PAD_Y = 6;
+const MIN_FOOTER_CLEARANCE_PX = 20;
+const MIN_RUNTIME_CELL_PAD_Y = 4;
 
 export default function ReportDocumentView({
   formData,
@@ -150,8 +150,8 @@ export default function ReportDocumentView({
         }
 
         const isLastTestPage = i === nextChunks.length - 1;
-        if (isLastTestPage && targetChunk.endGapPx > 20) {
-          targetChunk.endGapPx = Math.max(20, targetChunk.endGapPx - 4);
+        if (isLastTestPage && targetChunk.endGapPx > 16) {
+          targetChunk.endGapPx = Math.max(16, targetChunk.endGapPx - 4);
           adjustMetaRef.current.iterations += 1;
           setRefinedLayout({ key: layoutKey, chunks: nextChunks });
           return;
@@ -164,8 +164,8 @@ export default function ReportDocumentView({
           } else {
             nextChunks.push({
               tests: [movedRow],
-              cellPaddingY: is7Col ? 14 : 18,
-              endGapPx: 32,
+              cellPaddingY: is7Col ? 9 : 10,
+              endGapPx: 24,
             });
           }
           adjustMetaRef.current.iterations += 1;
@@ -180,6 +180,8 @@ export default function ReportDocumentView({
   const hasImages = images.length > 0;
   const sampleImagesCount = hasImages ? 1 : 0;
   const extraPagesCount = extraPages.length;
+  const extraImagesCount = extraPages.filter((p) => Boolean(p.image)).length;
+  const totalPictureCount = images.length + extraImagesCount;
   const totalPages = 1 + testPagesCount + sampleImagesCount + extraPagesCount;
 
   useEffect(() => {
@@ -249,13 +251,13 @@ export default function ReportDocumentView({
             seal={seal}
             isIso9001={isIso9001}
           />
-          <div className="flex-1 flex flex-col px-10">
+          <div className="flex-1 flex flex-col px-10 pb-24">
             <div className="flex-1 w-full relative">
               {images.map((img, imgIdx) => (
                 <CanvaImage
                   key={img.id || imgIdx}
                   src={img.src}
-                  caption={images.length > 1 ? `Product Picture #${imgIdx + 1}` : 'Product Picture'}
+                  caption={totalPictureCount > 1 ? `Product Picture #${imgIdx + 1}` : 'Product Picture'}
                   defaultWidth={400}
                   defaultHeight={400}
                   className="border border-gray-200 shadow-sm bg-white p-2 absolute"
@@ -271,6 +273,10 @@ export default function ReportDocumentView({
       {/* Extra Pages */}
       {extraPages.map((page, index) => {
         const pageNum = 1 + testPagesCount + sampleImagesCount + 1 + index;
+        const picOrdinal = images.length + extraPages.slice(0, index + 1).filter(p => Boolean(p.image)).length;
+        const pagePicCaption = page.image
+          ? (totalPictureCount > 1 ? `Product Picture #${picOrdinal}` : 'Product Picture')
+          : undefined;
         return (
           <div
             key={page.id || index}
@@ -284,12 +290,15 @@ export default function ReportDocumentView({
               seal={seal}
               isIso9001={isIso9001}
             />
-            <div className="flex-1 flex flex-col px-10 relative">
+            <div className="flex-1 flex flex-col px-10 pb-24 relative">
               {page.image && (
-                <div className="flex-1 flex justify-center items-start mb-4 relative">
+                <div className="flex-1 w-full relative mb-4">
                   <CanvaImage
                     src={page.image}
-                    className="max-w-full max-h-[850px] object-contain"
+                    caption={pagePicCaption}
+                    defaultWidth={400}
+                    defaultHeight={400}
+                    className="border border-gray-200 shadow-sm bg-white p-2 absolute"
                     isReadOnly={isReadOnly}
                   />
                 </div>

@@ -6,9 +6,9 @@ export interface PaginatedTestChunk {
   endGapPx: number;
 }
 
-const MIN_CELL_PAD_Y = 8;
-const DEFAULT_END_GAP_PX = 32;
-const MIN_END_GAP_PX = 22;
+const MIN_CELL_PAD_Y = 4; // ~1 letter-space minimum padding above/below text so text never clashes into borders
+const DEFAULT_END_GAP_PX = 24;
+const MIN_END_GAP_PX = 16;
 
 function estimateCellLines(raw: string | undefined, baseCharsPerLine: number): number {
   const text = (raw ?? '').toString();
@@ -26,7 +26,6 @@ function estimateCellLines(raw: string | undefined, baseCharsPerLine: number): n
     const isMostlyUpper = upperCount / Math.max(1, trimmed.length) > 0.55;
     const effectiveChars = isMostlyUpper ? baseCharsPerLine / 1.2 : baseCharsPerLine;
 
-    // Simulate word-boundary wrapping so words don't pack unrealistically tightly
     const words = trimmed.split(/\s+/);
     let lineCount = 1;
     let currentLen = 0;
@@ -105,25 +104,20 @@ function estimatePageContentHeight(
   padY: number,
   endGapPx: number
 ): number {
-  const lineH = is7Col ? 19.5 : 22.5;
-
+  const lineH = is7Col ? 18 : 20.5;
   let height = 0;
 
   if (isFirstPage) {
-    // Test Conducted + Sample Details + footerText box + mt-2
     const sampleDetailsLines = data.sampleDetails?.trim()
       ? estimateCellLines(data.sampleDetails, 72)
       : 0;
-    height += 68 + sampleDetailsLines * 28 + 30 + 8;
+    height += 49 + (sampleDetailsLines > 0 ? sampleDetailsLines * 21 + 2 : 0) + 30 + 8;
   } else {
-    // Continuation page mt-4
-    height += 16;
+    height += 8;
   }
 
-  // Table header
   height += headerLines * lineH + padY * 2 + 2;
 
-  // Table body rows
   for (const lines of rowLinesList) {
     height += lines * lineH + padY * 2 + 1;
   }
@@ -131,9 +125,8 @@ function estimatePageContentHeight(
   if (isLastPage) {
     if (data.remarks?.trim()) {
       const remarkLines = estimateCellLines(`Remarks: ${data.remarks}`, 76);
-      height += 16 + remarkLines * 20;
+      height += 12 + remarkLines * 19;
     }
-    // End of Report marker (top margin + 24px text/line)
     height += endGapPx + 24;
   }
 
@@ -149,9 +142,9 @@ function fitPaddingForPage(
   isLastPage: boolean,
   budget: number
 ): { fits: boolean; cellPaddingY: number; endGapPx: number } {
-  const preferredPad = is7Col ? 14 : 18;
+  // Updated clean default for <= 7 rows, tapering smoothly down to 4px when packing 8-10+ rows
+  const preferredPad = is7Col ? 9 : 10;
 
-  // First try fitting with default END OF REPORT spacing by stepping cell padding
   for (let padY = preferredPad; padY >= MIN_CELL_PAD_Y; padY--) {
     const h = estimatePageContentHeight(
       rowLinesList,
@@ -168,7 +161,6 @@ function fitPaddingForPage(
     }
   }
 
-  // On the last page, allow END OF REPORT top margin to tighten slightly (down to 22px) before forcing another page
   if (isLastPage) {
     for (let endGap = DEFAULT_END_GAP_PX - 2; endGap >= MIN_END_GAP_PX; endGap -= 2) {
       const h = estimatePageContentHeight(
@@ -191,8 +183,9 @@ function fitPaddingForPage(
 }
 
 /**
- * Splits test rows into A4 pages and selects per-page vertical cell padding
- * so content never overlaps the footer and only spills to a new page when needed.
+ * Packs up to ~10 test rows onto a page by tightening cell spacing down to a
+ * minimum 1-letter buffer (~4px top/bottom, 6-8px left/right) before spilling
+ * overflowing rows to the next page while preserving footer clearance.
  */
 export function paginateReportTests(
   tests: TestRow[],
@@ -201,11 +194,11 @@ export function paginateReportTests(
   const safeTests = tests || [];
   const is7Col = is7ColumnReport(data, safeTests);
   const isIso9001 = isIso9001ReportLayout(data);
-  const budget = isIso9001 ? 710 : 725;
+  const budget = isIso9001 ? 765 : 780;
   const headerLines = estimateHeaderLines(data, is7Col);
 
   if (safeTests.length === 0) {
-    return [{ tests: [], cellPaddingY: is7Col ? 14 : 18, endGapPx: DEFAULT_END_GAP_PX }];
+    return [{ tests: [], cellPaddingY: is7Col ? 9 : 10, endGapPx: DEFAULT_END_GAP_PX }];
   }
 
   const allRowLines = safeTests.map((t) => estimateRowLines(t, is7Col));
@@ -216,7 +209,6 @@ export function paginateReportTests(
     const isFirstPage = chunks.length === 0;
     const remainingLines = allRowLines.slice(idx);
 
-    // Check if all remaining rows + Remarks + END OF REPORT fit on this page
     const fullFit = fitPaddingForPage(
       remainingLines,
       headerLines,
@@ -236,7 +228,6 @@ export function paginateReportTests(
       break;
     }
 
-    // Otherwise find max rows that fit cleanly on this non-last page
     let take = 1;
     let chosenPad = MIN_CELL_PAD_Y;
 
@@ -258,7 +249,6 @@ export function paginateReportTests(
       }
     }
 
-    // Avoid leaving Remarks + END OF REPORT orphaned on an empty final page
     if (idx + take >= safeTests.length && take > 1) {
       take -= 1;
       const adjustedFit = fitPaddingForPage(

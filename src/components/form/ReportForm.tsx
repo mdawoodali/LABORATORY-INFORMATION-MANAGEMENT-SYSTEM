@@ -210,11 +210,25 @@ export default function ReportForm({
           <div className="grid grid-cols-2 gap-3 mb-4">
             <div className="col-span-2">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Testing Sentence</label>
-                <textarea value={formData.sampleDetails} onChange={e => updateField('sampleDetails', e.target.value)} className="w-full border border-slate-300 rounded p-2 text-sm resize-y focus:ring-2 focus:ring-blue-500 outline-none transition-all" rows={2} />
+                <DropdownInput
+                  fieldKey="sampleDetails"
+                  placeholder="Enter testing sentence..."
+                  value={formData.sampleDetails}
+                  onChange={val => updateField('sampleDetails', val)}
+                  className="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all bg-white"
+                  multiline
+                />
               </div>
               <div className="col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Remarks</label>
-                  <textarea value={formData.remarks || ''} onChange={e => updateField('remarks', e.target.value)} className="w-full border border-slate-300 rounded p-2 text-sm resize-y focus:ring-2 focus:ring-blue-500 outline-none transition-all" rows={2} placeholder="Optional remarks to show below table" />
+                  <DropdownInput
+                    fieldKey="remarks"
+                    placeholder="Optional remarks to show below table"
+                    value={formData.remarks || ''}
+                    onChange={val => updateField('remarks', val)}
+                    className="w-full border border-slate-300 rounded p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all bg-white"
+                    multiline
+                  />
               </div>
 
             {/* Layout switch indicator */}

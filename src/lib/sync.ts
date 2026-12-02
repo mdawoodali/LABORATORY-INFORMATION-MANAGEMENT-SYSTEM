@@ -50,55 +50,151 @@ export async function pullGlobalSettings() {
   }
 }
 
-export async function pushGlobalSettings() {
-  if (typeof window === 'undefined') return;
-  
-  try {
-    const dump: Record<string, string> = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      // Exclude backuppath as it's device-specific
-      if (key && key.startsWith('sr_') && key !== 'sr_backuppath') {
-        dump[key] = localStorage.getItem(key) || '';
-      }
-    }
-    
-    const { data } = await supabase
-      .from('receipts')
-      .select('data')
-      .eq('id', 'GLOBAL_SETTINGS')
-      .single();
-      
-    let mergedDump: Record<string, any> = { ...dump };
-    
-    if (data?.data) {
-      const cloudData = data.data as Record<string, any>;
-      mergedDump = { ...cloudData, ...dump };
-      
-      for (const [key, cloudValue] of Object.entries(cloudData)) {
-        if (key.startsWith('sr_options_')) {
-          try {
-             const cloudArr = typeof cloudValue === 'string' ? JSON.parse(cloudValue) : cloudValue;
-             const localArr = dump[key] ? JSON.parse(dump[key]) : [];
-             const mergedArr = Array.from(new Set([...(Array.isArray(cloudArr) ? cloudArr : []), ...localArr]));
-             mergedDump[key] = JSON.stringify(mergedArr);
-          } catch {}
-        }
-      }
-    }
+let pushChain: Promise<void> = Promise.resolve();
+const pendingAuthoritativeKeys = new Set<string>();
 
-    await supabase.from('receipts').upsert({
-      id: 'GLOBAL_SETTINGS',
-      password: 'admin',
-      data: mergedDump
-    });
-    
-  } catch (err) {
-    console.error("Failed to push global settings", err);
+export async function pushGlobalSettings(authoritativeKeys?: string[]) {
+  if (typeof window === 'undefined') return;
+
+  if (authoritativeKeys) {
+    authoritativeKeys.forEach(k => pendingAuthoritativeKeys.add(k));
   }
+
+  pushChain = pushChain
+    .catch(() => {})
+    .then(async () => {
+      const authSnapshot = new Set(pendingAuthoritativeKeys);
+      pendingAuthoritativeKeys.clear();
+
+      try {
+        const dump: Record<string, string> = {};
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          // Exclude backuppath as it's device-specific
+          if (key && key.startsWith('sr_') && key !== 'sr_backuppath') {
+            dump[key] = localStorage.getItem(key) || '';
+          }
+        }
+
+        const { data } = await supabase
+          .from('receipts')
+          .select('data')
+          .eq('id', 'GLOBAL_SETTINGS')
+          .single();
+
+        let mergedDump: Record<string, any> = { ...dump };
+
+        if (data?.data) {
+          const cloudData = data.data as Record<string, any>;
+          mergedDump = { ...cloudData, ...dump };
+
+          for (const [key, cloudValue] of Object.entries(cloudData)) {
+            if (key.startsWith('sr_options_')) {
+              if (authSnapshot.has(key)) {
+                mergedDump[key] = dump[key] ?? JSON.stringify([]);
+                continue;
+              }
+              try {
+                const cloudArr = typeof cloudValue === 'string' ? JSON.parse(cloudValue) : cloudValue;
+                const localArr = dump[key] ? JSON.parse(dump[key]) : [];
+                const mergedArr = Array.from(
+                  new Set([
+                    ...(Array.isArray(localArr) ? localArr : []),
+                    ...(Array.isArray(cloudArr) ? cloudArr : [])
+                  ])
+                );
+                mergedDump[key] = JSON.stringify(mergedArr);
+              } catch {}
+            }
+          }
+        }
+
+        await supabase.from('receipts').upsert({
+          id: 'GLOBAL_SETTINGS',
+          password: 'admin',
+          data: mergedDump
+        });
+      } catch (err) {
+        console.error("Failed to push global settings", err);
+      }
+    });
+
+  return pushChain;
 }
 
-export function extractAndSaveOptions(formData: any, type: 'report' | 'invoice') {
+export function saveOptionToLocalStorage(
+  fieldKey: string,
+  val: string,
+  defaultOptions?: string[]
+): string[] {
+  const normalizedKey = fieldKey.trim().toLowerCase();
+  if (!normalizedKey) return defaultOptions || [];
+  const trimmed = val.trim();
+  const storageKey = `sr_options_${normalizedKey}`;
+
+  if (typeof window === 'undefined') {
+    return defaultOptions || [];
+  }
+
+  let currentOptions: string[] = [];
+  const saved = localStorage.getItem(storageKey);
+  if (saved !== null) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) currentOptions = parsed;
+    } catch {
+      currentOptions = Array.isArray(defaultOptions) ? [...defaultOptions] : [];
+    }
+  } else {
+    currentOptions = Array.isArray(defaultOptions) ? [...defaultOptions] : [];
+  }
+
+  if (!trimmed) return currentOptions;
+
+  if (!currentOptions.some(o => typeof o === 'string' && o.trim() === trimmed)) {
+    currentOptions = [trimmed, ...currentOptions];
+    localStorage.setItem(storageKey, JSON.stringify(currentOptions));
+    window.dispatchEvent(new Event('local-storage-synced'));
+    pushGlobalSettings();
+  }
+
+  return currentOptions;
+}
+
+export function deleteOptionFromLocalStorage(
+  fieldKey: string,
+  optionToDelete: string,
+  defaultOptions?: string[]
+): string[] {
+  const normalizedKey = fieldKey.trim().toLowerCase();
+  if (!normalizedKey) return defaultOptions || [];
+  const storageKey = `sr_options_${normalizedKey}`;
+
+  if (typeof window === 'undefined') {
+    return defaultOptions || [];
+  }
+
+  let currentOptions: string[] = [];
+  const saved = localStorage.getItem(storageKey);
+  if (saved !== null) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) currentOptions = parsed;
+    } catch {
+      currentOptions = Array.isArray(defaultOptions) ? [...defaultOptions] : [];
+    }
+  } else {
+    currentOptions = Array.isArray(defaultOptions) ? [...defaultOptions] : [];
+  }
+
+  const nextOptions = currentOptions.filter(o => o !== optionToDelete);
+  localStorage.setItem(storageKey, JSON.stringify(nextOptions));
+  window.dispatchEvent(new Event('local-storage-synced'));
+  pushGlobalSettings([storageKey]);
+  return nextOptions;
+}
+
+export function extractAndSaveOptions(formData: any, type: 'report' | 'invoice', tests?: any[]) {
   if (typeof window === 'undefined') return;
   
   let changed = false;
@@ -154,6 +250,20 @@ export function extractAndSaveOptions(formData: any, type: 'report' | 'invoice')
     if (formData.tableHeader6) processField('tableHeader6', formData.tableHeader6);
     if (formData.tableHeader7) processField('tableHeader7', formData.tableHeader7);
     processField('footerText', formData.footerText);
+    processField('sampleDetails', formData.sampleDetails);
+    processField('remarks', formData.remarks);
+
+    if (Array.isArray(tests)) {
+      tests.forEach((t: any) => {
+        processField('testName', t.test);
+        processField('testMethod', t.method);
+        processField('testValue', t.value);
+        processField('testUnit', t.unit);
+        processField('testCriteria', t.criteria);
+        processField('testCriteriaUnit', t.criteriaUnit);
+        processField('testResult', t.result);
+      });
+    }
   }
 
   if (changed) {

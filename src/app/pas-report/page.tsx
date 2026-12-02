@@ -16,7 +16,7 @@ import ReportForm from '@/components/form/ReportForm';
 import ReportDocumentView from '@/components/report/ReportDocumentView';
 import { ReportFormData, TestRow, Template, DEFAULT_FORM_DATA, DEFAULT_TESTS, AppSettings, DEFAULT_SETTINGS, migrateToDynamicFields, ExtraPage, is7ColumnReport } from '@/types';
 import { supabase } from '@/lib/supabase';
-import { extractAndSaveOptions } from '@/lib/sync';
+import { extractAndSaveOptions, pushGlobalSettings } from '@/lib/sync';
 import UnsavedModal, { UnsavedAction } from '@/components/UnsavedModal';
 import { toast } from 'react-hot-toast';
 import { Undo2, Redo2, ZoomIn, ZoomOut, Printer } from 'lucide-react';
@@ -24,6 +24,35 @@ import { generateDocumentSeal } from '@/utils/cryptoSeal';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
 import { parseReceiptDate } from '@/utils/backupLedger';
 import { paginateReportTests } from '@/utils/reportPagination';
+
+function hideExportArtifacts(): () => void {
+  const hiddenElements: { el: HTMLElement; prev: string }[] = [];
+  document.querySelectorAll('[class*="react-resizable-handle"], .react-draggable > div > div:first-child + div, .toolbar-hide').forEach(el => {
+    const htmlEl = el as HTMLElement;
+    hiddenElements.push({ el: htmlEl, prev: htmlEl.style.display });
+    htmlEl.style.display = 'none';
+  });
+  const ringElements: { el: HTMLElement; prev: string }[] = [];
+  document.querySelectorAll('.ring-2, .ring-blue-500').forEach(el => {
+    const htmlEl = el as HTMLElement;
+    ringElements.push({ el: htmlEl, prev: htmlEl.style.boxShadow });
+    htmlEl.style.boxShadow = 'none';
+  });
+  const handleDots: { el: HTMLElement; prev: string }[] = [];
+  document.querySelectorAll('.canva-wrapper div[style]').forEach(el => {
+    const htmlEl = el as HTMLElement;
+    const style = htmlEl.getAttribute('style') || '';
+    if (style.includes('border-radius') && style.includes('12px')) {
+      handleDots.push({ el: htmlEl, prev: htmlEl.style.display });
+      htmlEl.style.display = 'none';
+    }
+  });
+  return () => {
+    hiddenElements.forEach(({ el, prev }) => { el.style.display = prev; });
+    ringElements.forEach(({ el, prev }) => { el.style.boxShadow = prev; });
+    handleDots.forEach(({ el, prev }) => { el.style.display = prev; });
+  };
+}
 
 function EditorContent() {
   const router = useRouter();
@@ -259,6 +288,7 @@ function EditorContent() {
   const handlePrint = async (isSilent: boolean = false) => {
     if (!isSilent) {
       // Bulletproof Auto-Save of all Dropdown options!
+      let optionsChanged = false;
       const forceSaveOption = (key: string, val: string | undefined) => {
         if (!val || !val.toString().trim()) return;
         const storageKey = `sr_options_${key.trim().toLowerCase()}`;
@@ -270,6 +300,7 @@ function EditorContent() {
         const trimmed = val.toString().trim();
         if (!options.includes(trimmed)) {
           localStorage.setItem(storageKey, JSON.stringify([trimmed, ...options]));
+          optionsChanged = true;
         }
       };
 
@@ -284,6 +315,8 @@ function EditorContent() {
       if (formData.tableHeader6) forceSaveOption('tableHeader6', formData.tableHeader6);
       if (formData.tableHeader7) forceSaveOption('tableHeader7', formData.tableHeader7);
       forceSaveOption('footerText', formData.footerText);
+      forceSaveOption('sampleDetails', formData.sampleDetails);
+      forceSaveOption('remarks', formData.remarks);
 
       tests.forEach(test => {
         forceSaveOption('testName', test.test);
@@ -294,6 +327,11 @@ function EditorContent() {
         if (test.criteriaUnit) forceSaveOption('testCriteriaUnit', test.criteriaUnit);
         forceSaveOption('testResult', test.result);
       });
+
+      if (optionsChanged) {
+        window.dispatchEvent(new Event('local-storage-synced'));
+        pushGlobalSettings();
+      }
     }
     
     if (!isSilent) setIsGenerating(true);
@@ -323,29 +361,7 @@ function EditorContent() {
       await new Promise(r => setTimeout(r, 300));
 
       // Force-hide react-rnd resize handles and ring borders before capture
-      const hiddenElements: {el: HTMLElement, prev: string}[] = [];
-      document.querySelectorAll('[class*="react-resizable-handle"], .react-draggable > div > div:first-child + div, .toolbar-hide').forEach(el => {
-        const htmlEl = el as HTMLElement;
-        hiddenElements.push({ el: htmlEl, prev: htmlEl.style.display });
-        htmlEl.style.display = 'none';
-      });
-      // Hide the blue ring-2 border on hovered canva images
-      const ringElements: {el: HTMLElement, prev: string}[] = [];
-      document.querySelectorAll('.ring-2, .ring-blue-500').forEach(el => {
-        const htmlEl = el as HTMLElement;
-        ringElements.push({ el: htmlEl, prev: htmlEl.style.boxShadow });
-        htmlEl.style.boxShadow = 'none';
-      });
-      // Hide ALL resize handle dots (they are small divs with inline width:12px, height:12px, border-radius:50%)
-      const handleDots: {el: HTMLElement, prev: string}[] = [];
-      document.querySelectorAll('.canva-wrapper div[style]').forEach(el => {
-        const htmlEl = el as HTMLElement;
-        const style = htmlEl.getAttribute('style') || '';
-        if (style.includes('border-radius') && style.includes('12px')) {
-          handleDots.push({ el: htmlEl, prev: htmlEl.style.display });
-          htmlEl.style.display = 'none';
-        }
-      });
+      const restoreArtifacts = hideExportArtifacts();
 
       try {
         const pages = document.querySelectorAll('.report-a4-page');
@@ -373,9 +389,7 @@ function EditorContent() {
         }
       } finally {
         // Restore hidden elements AFTER capture completes
-        hiddenElements.forEach(({ el, prev }) => { el.style.display = prev; });
-        ringElements.forEach(({ el, prev }) => { el.style.boxShadow = prev; });
-        handleDots.forEach(({ el, prev }) => { el.style.display = prev; });
+        restoreArtifacts();
       }
       } catch (err: unknown) {
         console.error(err);
@@ -603,8 +617,10 @@ function EditorContent() {
         console.warn("Cloud connection unavailable, saving locally:", cloudErr);
       }
 
+      let restoreSilentArtifacts: (() => void) | null = null;
       try {
-        await new Promise(r => setTimeout(r, 150));
+        await new Promise(r => setTimeout(r, 300));
+        restoreSilentArtifacts = hideExportArtifacts();
         const pages = document.querySelectorAll('.report-a4-page');
         const { createDocumentPdf } = await import('@/utils/pdfGenerator');
         const { blob: pdfBlob } = await createDocumentPdf({
@@ -624,6 +640,8 @@ function EditorContent() {
         }
       } catch (pdfErr) {
         console.warn("Silent PDF backup error:", pdfErr);
+      } finally {
+        restoreSilentArtifacts?.();
       }
 
       toast.success("Progress saved successfully!");

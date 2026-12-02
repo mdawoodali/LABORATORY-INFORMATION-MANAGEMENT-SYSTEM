@@ -173,7 +173,7 @@ export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ 
     subject: docSubject,
     author: 'Precision Quality Services (PQS)',
     keywords: 'PQS, Laboratory, Testing, LIMS, Report, Certificate, ISO 17025',
-    creator: 'Precision Quality Services LIMS Engine v6.9.0'
+    creator: 'Precision Quality Services LIMS Engine v6.10.0'
   });
 
   // Temporarily neutralize all ancestor CSS transforms and zooms (e.g. MobileDocumentViewport pinch/fit scaling or editor zoom)

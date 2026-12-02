@@ -32,7 +32,7 @@ export default function PASHeader({
   const verifyUrl = `https://limsreportgenerator.vercel.app/verify/receipt?id=${reportNo}${sealParam}`;
 
   return (
-    <div className="flex flex-col mb-6 border-b-2 border-gray-800 pb-4 px-10 pt-6">
+    <div className="flex flex-col mb-3 border-b-2 border-gray-800 pb-3 px-10 pt-4">
       <div className="flex justify-between items-start">
         <div className="flex items-center gap-3 shrink-0">
           <PQSLogoImage className="w-[90px] h-[90px] object-contain" />

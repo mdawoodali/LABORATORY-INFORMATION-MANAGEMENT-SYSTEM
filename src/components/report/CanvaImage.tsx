@@ -13,18 +13,34 @@ interface CanvaImageProps {
   isReadOnly?: boolean;
 }
 
-export default function CanvaImage({ src, defaultWidth = 150, defaultHeight = 90, onRemove, onReplace, className = '', caption, isReadOnly = false }: CanvaImageProps) {
+const ResizeHandleDot = () => (
+  <div
+    data-html2canvas-ignore="true"
+    className="no-print w-3 h-3 bg-white border-2 border-blue-500 rounded-full shadow-sm"
+  />
+);
+
+export default function CanvaImage({
+  src,
+  defaultWidth = 400,
+  defaultHeight = 400,
+  onRemove,
+  onReplace,
+  className = '',
+  caption,
+  isReadOnly = false,
+}: CanvaImageProps) {
   const [isHovered, setIsHovered] = useState(false);
   const [blendMode, setBlendMode] = useState<'normal' | 'multiply' | 'screen' | 'darken'>('multiply');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [size, setSize] = useState({ width: defaultWidth, height: defaultHeight });
 
-  const handleStyle = {
+  const handleStyle: React.CSSProperties = {
     width: '12px',
     height: '12px',
-    background: '#ffffff',
-    border: '2px solid #3b82f6',
-    borderRadius: '50%',
-    boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+    display: isReadOnly ? 'none' : 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -37,8 +53,12 @@ export default function CanvaImage({ src, defaultWidth = 150, defaultHeight = 90
     setIsMenuOpen(false);
   };
 
+  // Scale caption size smoothly with photo width so it stays legible at any resize scale
+  const captionFontSize = Math.max(11, Math.min(24, Math.round(size.width * 0.042)));
+  const captionMarginTop = Math.max(4, Math.round(size.width * 0.02));
+
   return (
-    <div 
+    <div
       className="absolute inset-0 pointer-events-none canva-wrapper"
       onMouseEnter={() => !isReadOnly && setIsHovered(true)}
       onMouseLeave={() => {
@@ -53,28 +73,60 @@ export default function CanvaImage({ src, defaultWidth = 150, defaultHeight = 90
           width: defaultWidth,
           height: defaultHeight,
         }}
+        minWidth={110}
+        minHeight={110}
         bounds="parent"
-        className={`group ${isReadOnly ? 'pointer-events-none' : 'pointer-events-auto'} ${isHovered ? 'z-50' : 'z-10'}`}
+        className={`group ${isReadOnly ? 'pointer-events-none' : 'pointer-events-auto'} ${isHovered && !isReadOnly ? 'z-50' : 'z-10'}`}
         disableDragging={isReadOnly}
+        onResize={(_e, _direction, ref) => {
+          setSize({
+            width: ref.offsetWidth || defaultWidth,
+            height: ref.offsetHeight || defaultHeight,
+          });
+        }}
+        onResizeStop={(_e, _direction, ref) => {
+          setSize({
+            width: ref.offsetWidth || defaultWidth,
+            height: ref.offsetHeight || defaultHeight,
+          });
+        }}
+        resizeHandleComponent={
+          isReadOnly
+            ? undefined
+            : {
+                bottomRight: <ResizeHandleDot />,
+                bottomLeft: <ResizeHandleDot />,
+                topRight: <ResizeHandleDot />,
+                topLeft: <ResizeHandleDot />,
+              }
+        }
         resizeHandleStyles={{
-          bottomRight: { ...handleStyle, right: '-6px', bottom: '-6px', display: isReadOnly ? 'none' : 'block' },
-          bottomLeft: { ...handleStyle, left: '-6px', bottom: '-6px', display: isReadOnly ? 'none' : 'block' },
-          topRight: { ...handleStyle, right: '-6px', top: '-6px', display: isReadOnly ? 'none' : 'block' },
-          topLeft: { ...handleStyle, left: '-6px', top: '-6px', display: isReadOnly ? 'none' : 'block' },
+          bottomRight: { ...handleStyle, right: '-6px', bottom: '-6px' },
+          bottomLeft: { ...handleStyle, left: '-6px', bottom: '-6px' },
+          topRight: { ...handleStyle, right: '-6px', top: '-6px' },
+          topLeft: { ...handleStyle, left: '-6px', top: '-6px' },
         }}
-        enableResizing={isReadOnly ? false : {
-          bottom: false, bottomLeft: true, bottomRight: true,
-          left: false, right: false, top: false, topLeft: true, topRight: true
-        }}
+        enableResizing={
+          isReadOnly
+            ? false
+            : {
+                bottom: false,
+                bottomLeft: true,
+                bottomRight: true,
+                left: false,
+                right: false,
+                top: false,
+                topLeft: true,
+                topRight: true,
+              }
+        }
       >
-        <div className={`w-full h-full relative flex flex-col transition-all ${isReadOnly ? '' : 'cursor-move'} ${isHovered ? 'ring-2 ring-blue-500' : ''}`}>
-          
+        <div className={`w-full h-full relative flex flex-col transition-all ${isReadOnly ? '' : 'cursor-move'} ${isHovered && !isReadOnly ? 'ring-2 ring-blue-500' : ''}`}>
           {/* Floating Toolbar */}
-          {isHovered && (
-            <div className="absolute -top-10 left-1/2 -translate-x-1/2 bg-white rounded-lg shadow-xl border border-slate-200 flex items-center p-1 gap-1 toolbar-hide no-print z-50">
-              
+          {isHovered && !isReadOnly && (
+            <div data-html2canvas-ignore="true" className="absolute -top-10 left-1/2 -translate-x-1/2 bg-white rounded-lg shadow-xl border border-slate-200 flex items-center p-1 gap-1 toolbar-hide no-print z-50">
               <div className="relative">
-                <button 
+                <button
                   onClick={() => setIsMenuOpen(!isMenuOpen)}
                   className="p-1.5 hover:bg-slate-100 rounded text-slate-600 transition-colors"
                   title="Blend Mode"
@@ -99,7 +151,7 @@ export default function CanvaImage({ src, defaultWidth = 150, defaultHeight = 90
                   <input type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
                 </label>
               )}
-              
+
               {onRemove && (
                 <button onClick={onRemove} className="p-1.5 hover:bg-red-50 rounded text-red-500 transition-colors" title="Remove">
                   <Trash2 size={14} />
@@ -109,14 +161,21 @@ export default function CanvaImage({ src, defaultWidth = 150, defaultHeight = 90
           )}
 
           <div className={`w-full flex-1 flex flex-col min-h-0 ${className.replace('absolute', '').trim()}`}>
-            <img 
-              src={src} 
-              alt="Element" 
-              className={`w-full flex-1 min-h-0 object-contain pointer-events-none`}
+            <img
+              src={src}
+              alt={caption || 'Product Picture'}
+              className="w-full flex-1 min-h-0 object-contain pointer-events-none"
               style={{ mixBlendMode: blendMode }}
             />
             {caption && (
-              <div className="w-full text-center mt-2 pointer-events-none font-bold text-slate-800 text-[16px] leading-tight flex-shrink-0" style={{ fontFamily: 'sans-serif' }}>
+              <div
+                className="w-full text-center pointer-events-none font-bold text-slate-800 leading-tight flex-shrink-0"
+                style={{
+                  fontFamily: 'sans-serif',
+                  fontSize: `${captionFontSize}px`,
+                  marginTop: `${captionMarginTop}px`,
+                }}
+              >
                 {caption}
               </div>
             )}

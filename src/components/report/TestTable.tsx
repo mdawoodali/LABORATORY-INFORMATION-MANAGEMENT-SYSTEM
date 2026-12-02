@@ -7,7 +7,7 @@ export default function TestTable({
   isFirstPage = true,
   isLastPage = true,
   cellPaddingY,
-  endGapPx = 32,
+  endGapPx = 24,
   forceIs7Col,
 }: {
   tests: TestRow[];
@@ -19,28 +19,30 @@ export default function TestTable({
   forceIs7Col?: boolean;
 }) {
   const is7Col = forceIs7Col !== undefined ? forceIs7Col : is7ColumnReport(data, tests);
-  const padY = cellPaddingY ?? (is7Col ? 14 : 18);
+  const padY = cellPaddingY ?? (is7Col ? 9 : 10);
   const cellPadStyle: React.CSSProperties = {
     paddingTop: `${padY}px`,
     paddingBottom: `${padY}px`,
   };
 
   return (
-    <div data-test-content="true" className="flex flex-col px-10 pt-4 font-sans mb-0" style={{ fontSize: '14px' }}>
+    <div data-test-content="true" className="flex flex-col px-10 pt-1 font-sans mb-0" style={{ fontSize: '14px' }}>
       {/* Test Conducted / Sample Details */}
       {isFirstPage && (
-        <div className="mb-4">
-          <div className="flex" style={{ lineHeight: '2' }}>
+        <div className="mb-2">
+          <div className="flex" style={{ lineHeight: '1.5' }}>
             <span className="font-bold underline" style={{ width: '130px' }}>Test Conducted</span>
             <span className="font-bold">:</span>
           </div>
-          <div className="mt-1">
+          <div className="mt-0.5" style={{ lineHeight: '1.4' }}>
             <span className="font-bold underline">Sample  Details</span>
             <span className="font-bold ml-1">:</span>
           </div>
-          <div className="mt-0.5 whitespace-pre-wrap break-words" style={{ lineHeight: '2' }}>
-            {data.sampleDetails}
-          </div>
+          {data.sampleDetails?.trim() ? (
+            <div className="mt-0.5 whitespace-pre-wrap break-words" style={{ lineHeight: '1.5' }}>
+              {data.sampleDetails}
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -53,7 +55,7 @@ export default function TestTable({
 
       {/* Main Table */}
       <table
-        className={`w-full border-collapse text-center table-fixed ${isFirstPage ? 'mt-2' : 'mt-4'}`}
+        className={`w-full border-collapse text-center table-fixed leading-snug ${isFirstPage ? 'mt-2' : 'mt-2'}`}
         style={{ fontSize: is7Col ? '13px' : '15px' }}
       >
         <thead>
@@ -104,7 +106,7 @@ export default function TestTable({
 
       {/* Remarks */}
       {isLastPage && data.remarks && (
-        <div className="mt-4 text-[13px] whitespace-pre-wrap break-words">
+        <div className="mt-3 text-[13px] whitespace-pre-wrap break-words">
           <span className="font-bold mr-2">Remarks:</span>
           <span className="font-bold underline underline-offset-[3px] decoration-solid">{data.remarks}</span>
         </div>

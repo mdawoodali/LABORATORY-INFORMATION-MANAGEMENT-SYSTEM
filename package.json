@@ -1,6 +1,6 @@
 {
   "name": "laboratory-information-management-system",
-  "version": "6.9.2",
+  "version": "6.10.0",
   "private": true,
   "scripts": {
     "dev": "next dev",

@@ -208,3 +208,23 @@ Reports with 8 multi-line test rows (including `#758467` and `#286559`) overflow
    - Added `whitespace-pre-wrap break-words align-middle` to all `<th>` and `<td>` cells so long values never cross column borders or touch lines.
 4. **Backup Ledger Layout Bump (`backupLedger.ts`):**
    - Bumped fingerprint prefix to `v3:` so desktop `LIMS BACKUP` automatically refreshes recent reports (`#758467`, `#286559`) with the updated layout and `ISO 9001(2015) CERTIFIED` footer.
+
+
+## [2026-12-03] v6.10.0 Tighter 10-Row Table Packing, Product Picture Captions & Universal Dropdown Persistence
+
+### Context & Motivations
+Three field workflow improvements were required across recent reports (`#758467`, `#286559`) and all future documents:
+1. Test pages wasted vertical header/table padding and spilled around ~7 rows instead of packing up to 10 rows when possible before spilling to a continuation page without reducing any font sizes.
+2. Pictures uploaded via `+ ADD PAGE` (`extraPages`, used in `#758467`) or `PAGE 3 APPENDIX` (`sampleImages`) lacked automatic numbered captions, proportional caption scaling on resize, and complete handle hiding during silent PDF backups.
+3. Dropdown `Create new option...` needed to stay pinned at the top, save typed options immediately on 1 click across all sibling rows and future reports (including `Testing Sentence` and `Remarks`), and never overwrite concurrent additions from stale React state.
+
+### Key Architectural Decisions
+1. **Tighter Default & 10-Row Table Packing (`reportPagination.ts`, `PASHeader.tsx`, `TestTable.tsx`, `ReportDocumentView.tsx`):**
+   - Tightened header margin/padding and table vertical padding defaults (`10px` 5-col / `9px` 7-col for compact reports), shrinking cell vertical padding adaptively down to `MIN_CELL_PAD_Y = 4` (`~1 letter space`) to fit up to 10 rows before spilling cleanly to the next page, while keeping all font sizes unchanged.
+2. **Unified Numbered `Product Picture` Captions & Export Cleanliness (`CanvaImage.tsx`, `ReportDocumentView.tsx`, `pas-report/page.tsx`):**
+   - Sequentially numbered all uploaded images across `sampleImages` and `extraPages` as `Product Picture` (single image) or `Product Picture #1`, `Product Picture #2`, ... (multiple images).
+   - Scaled caption font size proportionally with `CanvaImage` width (`Math.max(11, Math.min(24, Math.round(size.width * 0.042)))`) during live drag-resize, marked resize dots `no-print` + `data-html2canvas-ignore="true"`, and extracted `hideExportArtifacts()` for both `handlePrint` and `handleSilentSave`.
+3. **Serialized Global Dropdown Persistence (`sync.ts`, `DropdownInput.tsx`, `ReportForm.tsx`):**
+   - Added `saveOptionToLocalStorage` and serialized `pushGlobalSettings` promise queue (`pushChain`) with authoritative delete keys so sibling rows stay synchronized immediately via `local-storage-synced` without race overwrites.
+   - Pinned the `Create new ...` button with `sticky top-0 z-10`, exact trimmed match detection, and converted `Testing Sentence` (`sampleDetails`) and `Remarks` (`remarks`) in `ReportForm` to `<DropdownInput multiline />`.
+   - Bumped `backupLedger.ts` fingerprint prefix to `v4:` so desktop backups automatically re-render `#758467`, `#286559`, and recent reports.
