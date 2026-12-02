@@ -502,7 +502,8 @@ function LetterheadContent() {
     }
 
     try {
-      await new Promise(r => setTimeout(r, 150));
+      setGuides({ v: null, h: null, pageId: null });
+      await new Promise(r => setTimeout(r, 250));
       const pageElements = document.querySelectorAll('.pqs-a4-page');
       const { createDocumentPdf } = await import('@/utils/pdfGenerator');
       const { pdf, blob: pdfBlob } = await createDocumentPdf({
@@ -767,7 +768,8 @@ function LetterheadContent() {
     }
 
     try {
-      await new Promise(r => setTimeout(r, 150));
+      setGuides({ v: null, h: null, pageId: null });
+      await new Promise(r => setTimeout(r, 250));
       const pageElements = document.querySelectorAll('.pqs-a4-page');
       const { createDocumentPdf } = await import('@/utils/pdfGenerator');
       const { pdf, blob: pdfBlob } = await createDocumentPdf({

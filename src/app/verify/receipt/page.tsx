@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useSearchParams } from 'next/navigation';
-import { ReportFormData, TestRow, ExtraPage, isIso9001ReportLayout } from '@/types';
+import { ReportFormData, TestRow, ExtraPage, SampleImageItem, isIso9001ReportLayout } from '@/types';
 import ReportDocumentView from '@/components/report/ReportDocumentView';
 import InvoiceDocumentView, { chunkInvoiceItems, InvoiceFormData, InvoiceItem } from '@/components/invoice/InvoiceDocumentView';
 import LetterheadDocumentView, { LetterheadPageData } from '@/components/letterhead/LetterheadDocumentView';
@@ -34,7 +34,7 @@ function VerifyPage() {
     blendMode?: string;
     activeFont?: string;
     sampleImage?: string | null;
-    sampleImages?: {id: string, src: string, name?: string}[];
+    sampleImages?: SampleImageItem[];
     extraPages?: ExtraPage[];
   } | null>(null);
 

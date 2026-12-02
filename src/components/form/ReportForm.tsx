@@ -114,7 +114,7 @@ export default function ReportForm({
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Status</label>
                 <select
                   value={formData.status || 'Approved'}
-                  onChange={(e) => updateField('status', e.target.value as any)}
+                  onChange={(e) => updateField('status', e.target.value as ReportStatus)}
                   className={`w-full border rounded p-2 text-xs font-bold transition-all outline-none ${REPORT_STATUS_CONFIG[formData.status || 'Approved'].bg} ${REPORT_STATUS_CONFIG[formData.status || 'Approved'].text} ${REPORT_STATUS_CONFIG[formData.status || 'Approved'].border}`}
                 >
                   <option value="Received">Sample Received</option>

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ReportFormData, TestRow, ExtraPage, is7ColumnReport, isIso9001ReportLayout } from '@/types';
+import { ReportFormData, TestRow, ExtraPage, SampleImageItem, is7ColumnReport, isIso9001ReportLayout } from '@/types';
 import PASHeader from './PASHeader';
 import PASFooter from './PASFooter';
 import PageOneData from './PageOneData';
@@ -9,16 +9,25 @@ import TestTable from './TestTable';
 import CanvaImage from './CanvaImage';
 import { PaginatedTestChunk, paginateReportTests } from '@/utils/reportPagination';
 
+export interface ImageRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface ReportDocumentViewProps {
   formData: ReportFormData;
   tests: TestRow[];
   sampleImage?: string | null;
-  sampleImages?: { id: string; src: string; name?: string }[];
+  sampleImages?: SampleImageItem[];
   extraPages?: ExtraPage[];
   seal?: string;
   password?: string;
   onReportingDateChange?: (date: string) => void;
   onPageCountChange?: (totalPages: number) => void;
+  onSampleImageRectChange?: (id: string, rect: ImageRect) => void;
+  onExtraPageRectChange?: (id: string, rect: ImageRect) => void;
   isReadOnly?: boolean;
 }
 
@@ -34,6 +43,8 @@ export default function ReportDocumentView({
   seal,
   onReportingDateChange,
   onPageCountChange,
+  onSampleImageRectChange,
+  onExtraPageRectChange,
   isReadOnly = false,
 }: ReportDocumentViewProps) {
   // Support both array sampleImages and legacy single sampleImage
@@ -253,17 +264,34 @@ export default function ReportDocumentView({
           />
           <div className="flex-1 flex flex-col px-10 pb-24">
             <div className="flex-1 w-full relative">
-              {images.map((img, imgIdx) => (
-                <CanvaImage
-                  key={img.id || imgIdx}
-                  src={img.src}
-                  caption={totalPictureCount > 1 ? `Product Picture #${imgIdx + 1}` : 'Product Picture'}
-                  defaultWidth={400}
-                  defaultHeight={400}
-                  className="border border-gray-200 shadow-sm bg-white p-2 absolute"
-                  isReadOnly={isReadOnly}
-                />
-              ))}
+              {images.map((img, imgIdx) => {
+                const isMulti = images.length >= 2;
+                const col = imgIdx % 2;
+                const row = Math.floor(imgIdx / 2);
+                const defWidth = img.width ?? (isMulti ? 285 : 400);
+                const defHeight = img.height ?? (isMulti ? 310 : 400);
+                const defX = img.x ?? (isMulti ? (col === 0 ? 5 : 310) : 100);
+                const defY = img.y ?? (isMulti ? row * 330 + 10 : 16);
+                const imgId = img.id || String(imgIdx);
+                return (
+                  <CanvaImage
+                    key={imgId}
+                    src={img.src}
+                    caption={totalPictureCount > 1 ? `Product Picture #${imgIdx + 1}` : 'Product Picture'}
+                    defaultWidth={defWidth}
+                    defaultHeight={defHeight}
+                    defaultX={defX}
+                    defaultY={defY}
+                    onPositionSizeChange={
+                      !isReadOnly && onSampleImageRectChange && img.id
+                        ? (rect) => onSampleImageRectChange(img.id, rect)
+                        : undefined
+                    }
+                    className="border border-gray-200 shadow-sm bg-white p-2 absolute"
+                    isReadOnly={isReadOnly}
+                  />
+                );
+              })}
             </div>
           </div>
           <PASFooter pageNum={1 + testPagesCount + 1} totalPages={totalPages} isIso9001={isIso9001} />
@@ -296,8 +324,15 @@ export default function ReportDocumentView({
                   <CanvaImage
                     src={page.image}
                     caption={pagePicCaption}
-                    defaultWidth={400}
-                    defaultHeight={400}
+                    defaultWidth={page.width ?? 400}
+                    defaultHeight={page.height ?? 400}
+                    defaultX={page.x ?? 100}
+                    defaultY={page.y ?? 16}
+                    onPositionSizeChange={
+                      !isReadOnly && onExtraPageRectChange && page.id
+                        ? (rect) => onExtraPageRectChange(page.id, rect)
+                        : undefined
+                    }
                     className="border border-gray-200 shadow-sm bg-white p-2 absolute"
                     isReadOnly={isReadOnly}
                   />

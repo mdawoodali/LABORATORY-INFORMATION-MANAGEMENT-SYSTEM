@@ -20,6 +20,20 @@ export interface ExtraPage {
   id: string;
   image: string | null;
   text: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface SampleImageItem {
+  id: string;
+  src: string;
+  name?: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
 }
 
 export type ReportStatus = 'Received' | 'In Testing' | 'Draft' | 'Reviewed' | 'Approved' | 'Dispatched';

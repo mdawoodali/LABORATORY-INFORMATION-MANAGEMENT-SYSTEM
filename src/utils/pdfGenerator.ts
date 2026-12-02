@@ -1,8 +1,43 @@
+import type { jsPDF as JsPDFType, jsPDFOptions } from 'jspdf';
+
+type PdfWithInternalWrite = JsPDFType & {
+  internal: JsPDFType['internal'] & {
+    write: (operator: string) => void;
+  };
+};
+
 export interface GeneratePdfOptions {
   pages: HTMLElement[] | NodeListOf<Element>;
   filename: string;
   password?: string | null;
   type?: 'report' | 'invoice' | 'letterhead';
+}
+
+async function waitForPageImages(container: HTMLElement): Promise<void> {
+  const imgs = Array.from(container.querySelectorAll('img'));
+  if (imgs.length === 0) return;
+
+  await Promise.race([
+    Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise<void>((resolve) => {
+            if (img.complete) {
+              if (typeof img.decode === 'function') {
+                img.decode().then(() => resolve()).catch(() => resolve());
+              } else {
+                resolve();
+              }
+              return;
+            }
+            const done = () => resolve();
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+          })
+      )
+    ),
+    new Promise<void>((r) => setTimeout(r, 2500)),
+  ]);
 }
 
 /**
@@ -12,7 +47,7 @@ export interface GeneratePdfOptions {
  * copyable with Ctrl+C, searchable with Ctrl+F, and recognized by all standard PDF readers (Acrobat, PDFgear, etc.).
  */
 export function injectSelectableTextLayer(
-  pdf: any,
+  pdf: JsPDFType,
   pageEl: HTMLElement,
   pdfWidth: number,
   pdfHeight: number
@@ -24,7 +59,7 @@ export function injectSelectableTextLayer(
   const scaleY = pdfHeight / pageRect.height;
 
   // Set text rendering mode to 3 (invisible text)
-  pdf.internal.write('3 Tr');
+  (pdf as PdfWithInternalWrite).internal.write('3 Tr');
 
   // 1. Collect all visible text nodes in the page
   const walker = document.createTreeWalker(
@@ -131,7 +166,7 @@ export function injectSelectableTextLayer(
   });
 
   // Reset text rendering mode back to normal (0 Tr = fill text)
-  pdf.internal.write('0 Tr');
+  (pdf as PdfWithInternalWrite).internal.write('0 Tr');
 }
 
 /**
@@ -140,17 +175,22 @@ export function injectSelectableTextLayer(
  * - Uses lossless PNG to eliminate JPEG edge distortion.
  * - Embeds selectable text coordinates for full highlight, search, and copy-paste support.
  */
-export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ pdf: any; blob: Blob }> {
+export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ pdf: JsPDFType; blob: Blob }> {
   const { pages } = options;
   if (!pages || pages.length === 0) {
     throw new Error('No printable pages found.');
+  }
+
+  // Blur any active editable element so carets/focus rings are never captured in the PDF
+  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
   }
 
   const html2canvasModule = await import('html2canvas-pro');
   const html2canvas = html2canvasModule.default || html2canvasModule;
   const { jsPDF } = await import('jspdf');
 
-  const jsPdfOptions: any = {
+  const jsPdfOptions: jsPDFOptions = {
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4'
@@ -176,55 +216,93 @@ export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ 
     creator: 'Precision Quality Services LIMS Engine v6.10.0'
   });
 
-  // Temporarily neutralize all ancestor CSS transforms and zooms (e.g. MobileDocumentViewport pinch/fit scaling or editor zoom)
+  // Temporarily reveal hidden containers (e.g. mobile Step 1 view) & neutralize all ancestor CSS transforms/zooms
   // so html2canvas and injectSelectableTextLayer always render at true unscaled 100% 794px × 1123px A4 geometry!
   interface RestorableElement {
     el: HTMLElement;
     prevTransform: string;
     prevTransition: string;
     prevMarginBottom: string;
+    prevDisplay: string;
+    prevPosition: string;
+    prevLeft: string;
+    prevTop: string;
+    prevWidth: string;
+    prevPointerEvents: string;
   }
   const restorableAncestors: RestorableElement[] = [];
+  const seenAncestors = new Set<HTMLElement>();
 
   try {
-    const firstPage = pages[0] as HTMLElement;
-    let currentAncestor = firstPage?.parentElement;
-    while (currentAncestor && currentAncestor !== document.body) {
-      const computed = window.getComputedStyle(currentAncestor);
-      if (computed.transform !== 'none' || currentAncestor.style.transform) {
-        restorableAncestors.push({
-          el: currentAncestor,
-          prevTransform: currentAncestor.style.transform,
-          prevTransition: currentAncestor.style.transition,
-          prevMarginBottom: currentAncestor.style.marginBottom
-        });
-        currentAncestor.style.transition = 'none';
-        currentAncestor.style.transform = 'none';
-        currentAncestor.style.marginBottom = '0px';
+    const pageArray = Array.from(pages) as HTMLElement[];
+
+    for (const pageEl of pageArray) {
+      let currentAncestor = pageEl.parentElement;
+      while (currentAncestor && currentAncestor !== document.body) {
+        if (!seenAncestors.has(currentAncestor)) {
+          seenAncestors.add(currentAncestor);
+          const computed = window.getComputedStyle(currentAncestor);
+          const isHidden = computed.display === 'none';
+          const hasTransform = computed.transform !== 'none' || Boolean(currentAncestor.style.transform);
+
+          if (isHidden || hasTransform) {
+            restorableAncestors.push({
+              el: currentAncestor,
+              prevTransform: currentAncestor.style.transform,
+              prevTransition: currentAncestor.style.transition,
+              prevMarginBottom: currentAncestor.style.marginBottom,
+              prevDisplay: currentAncestor.style.display,
+              prevPosition: currentAncestor.style.position,
+              prevLeft: currentAncestor.style.left,
+              prevTop: currentAncestor.style.top,
+              prevWidth: currentAncestor.style.width,
+              prevPointerEvents: currentAncestor.style.pointerEvents,
+            });
+            if (isHidden) {
+              currentAncestor.style.display = 'flex';
+              currentAncestor.style.position = 'fixed';
+              currentAncestor.style.left = '-9999px';
+              currentAncestor.style.top = '0px';
+              currentAncestor.style.width = '794px';
+              currentAncestor.style.pointerEvents = 'none';
+            }
+            if (hasTransform) {
+              currentAncestor.style.transition = 'none';
+              currentAncestor.style.transform = 'none';
+              currentAncestor.style.marginBottom = '0px';
+            }
+          }
+        }
+        currentAncestor = currentAncestor.parentElement;
       }
-      currentAncestor = currentAncestor.parentElement;
+
+      if (pageEl.style.transform && pageEl.style.transform !== 'none') {
+        restorableAncestors.push({
+          el: pageEl,
+          prevTransform: pageEl.style.transform,
+          prevTransition: pageEl.style.transition,
+          prevMarginBottom: pageEl.style.marginBottom,
+          prevDisplay: pageEl.style.display,
+          prevPosition: pageEl.style.position,
+          prevLeft: pageEl.style.left,
+          prevTop: pageEl.style.top,
+          prevWidth: pageEl.style.width,
+          prevPointerEvents: pageEl.style.pointerEvents,
+        });
+        pageEl.style.transition = 'none';
+        pageEl.style.transform = 'none';
+      }
     }
 
-    // Also check page elements themselves for inline transforms
-    Array.from(pages).forEach(p => {
-      const el = p as HTMLElement;
-      if (el.style.transform && el.style.transform !== 'none') {
-        restorableAncestors.push({
-          el,
-          prevTransform: el.style.transform,
-          prevTransition: el.style.transition,
-          prevMarginBottom: el.style.marginBottom
-        });
-        el.style.transition = 'none';
-        el.style.transform = 'none';
-      }
-    });
-
-    for (let i = 0; i < pages.length; i++) {
-      const pageEl = pages[i] as HTMLElement;
+    for (let i = 0; i < pageArray.length; i++) {
+      const pageEl = pageArray[i];
       if (i > 0) pdf.addPage();
 
+      await waitForPageImages(pageEl);
       await new Promise((r) => setTimeout(r, 100));
+
+      const targetWidth = pageEl.offsetWidth || 794;
+      const targetHeight = pageEl.offsetHeight || 1123;
 
       // High resolution capture (scale: 3.5 = 330+ DPI print standard)
       const canvas = await html2canvas(pageEl, {
@@ -232,10 +310,22 @@ export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ 
         useCORS: true,
         backgroundColor: '#ffffff',
         logging: false,
-        width: pageEl.offsetWidth || 794,
-        height: pageEl.offsetHeight || 1123,
-        windowWidth: 794,
-        windowHeight: 1123
+        width: targetWidth,
+        height: targetHeight,
+        windowWidth: Math.max(794, targetWidth),
+        windowHeight: Math.max(1123, targetHeight),
+        ignoreElements: (element) => {
+          if (!(element instanceof Element)) return false;
+          if (
+            element.getAttribute('data-html2canvas-ignore') === 'true' ||
+            element.classList.contains('no-print') ||
+            element.classList.contains('toolbar-hide')
+          ) {
+            return true;
+          }
+          const cls = typeof element.className === 'string' ? element.className : '';
+          return cls.includes('react-resizable-handle');
+        }
       });
 
       const imgData = canvas.toDataURL('image/png');
@@ -249,11 +339,28 @@ export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ 
       canvas.height = 0;
     }
   } finally {
-    // Restore all ancestor transforms and scaling
-    restorableAncestors.forEach(({ el, prevTransform, prevTransition, prevMarginBottom }) => {
+    // Restore all ancestor transforms, visibility, and scaling
+    restorableAncestors.forEach(({
+      el,
+      prevTransform,
+      prevTransition,
+      prevMarginBottom,
+      prevDisplay,
+      prevPosition,
+      prevLeft,
+      prevTop,
+      prevWidth,
+      prevPointerEvents,
+    }) => {
       el.style.transform = prevTransform;
       el.style.transition = prevTransition;
       el.style.marginBottom = prevMarginBottom;
+      el.style.display = prevDisplay;
+      el.style.position = prevPosition;
+      el.style.left = prevLeft;
+      el.style.top = prevTop;
+      el.style.width = prevWidth;
+      el.style.pointerEvents = prevPointerEvents;
     });
   }
 

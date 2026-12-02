@@ -1,7 +1,7 @@
 /* eslint-disable */
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Plus, X, Trash2 } from 'lucide-react';
-import { saveOptionToLocalStorage, pushGlobalSettings } from '@/lib/sync';
+import { saveOptionToLocalStorage, deleteOptionFromLocalStorage } from '@/lib/sync';
 
 interface DropdownInputProps {
   value: string;
@@ -257,6 +257,7 @@ export default function DropdownInput({
               />
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   if (inlineText.trim()) {
                     saveNewOption(inlineText);
@@ -271,6 +272,7 @@ export default function DropdownInput({
               </button>
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   setIsAddingInline(false);
                   setInlineText('');
@@ -314,13 +316,11 @@ export default function DropdownInput({
                 <span className="whitespace-pre-wrap flex-1">{opt}</span>
                 <button
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    const updated = options.filter(o => o !== opt);
+                    const updated = deleteOptionFromLocalStorage(fieldKey, opt, defaultOptions);
                     setOptions(updated);
-                    localStorage.setItem(storageKey, JSON.stringify(updated));
-                    window.dispatchEvent(new Event('local-storage-synced'));
-                    pushGlobalSettings([storageKey]);
                   }}
                   className="text-slate-300 hover:text-red-600 opacity-0 group-hover/item:opacity-100 p-1 rounded transition-all shrink-0 ml-2"
                   title="Remove saved option"

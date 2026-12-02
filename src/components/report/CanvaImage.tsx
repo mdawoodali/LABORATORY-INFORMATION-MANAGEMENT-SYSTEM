@@ -6,8 +6,11 @@ interface CanvaImageProps {
   src: string;
   defaultWidth?: number;
   defaultHeight?: number;
+  defaultX?: number;
+  defaultY?: number;
   onRemove?: () => void;
   onReplace?: (newSrc: string) => void;
+  onPositionSizeChange?: (rect: { x: number; y: number; width: number; height: number }) => void;
   className?: string;
   caption?: string;
   isReadOnly?: boolean;
@@ -24,8 +27,11 @@ export default function CanvaImage({
   src,
   defaultWidth = 400,
   defaultHeight = 400,
+  defaultX = 0,
+  defaultY = 0,
   onRemove,
   onReplace,
+  onPositionSizeChange,
   className = '',
   caption,
   isReadOnly = false,
@@ -68,8 +74,8 @@ export default function CanvaImage({
     >
       <Rnd
         default={{
-          x: 0,
-          y: 0,
+          x: defaultX,
+          y: defaultY,
           width: defaultWidth,
           height: defaultHeight,
         }}
@@ -78,16 +84,32 @@ export default function CanvaImage({
         bounds="parent"
         className={`group ${isReadOnly ? 'pointer-events-none' : 'pointer-events-auto'} ${isHovered && !isReadOnly ? 'z-50' : 'z-10'}`}
         disableDragging={isReadOnly}
+        onDragStop={(_e, d) => {
+          onPositionSizeChange?.({
+            x: Math.round(d.x),
+            y: Math.round(d.y),
+            width: Math.round(size.width),
+            height: Math.round(size.height),
+          });
+        }}
         onResize={(_e, _direction, ref) => {
           setSize({
             width: ref.offsetWidth || defaultWidth,
             height: ref.offsetHeight || defaultHeight,
           });
         }}
-        onResizeStop={(_e, _direction, ref) => {
+        onResizeStop={(_e, _direction, ref, _delta, position) => {
+          const nextWidth = ref.offsetWidth || defaultWidth;
+          const nextHeight = ref.offsetHeight || defaultHeight;
           setSize({
-            width: ref.offsetWidth || defaultWidth,
-            height: ref.offsetHeight || defaultHeight,
+            width: nextWidth,
+            height: nextHeight,
+          });
+          onPositionSizeChange?.({
+            x: Math.round(position.x),
+            y: Math.round(position.y),
+            width: Math.round(nextWidth),
+            height: Math.round(nextHeight),
           });
         }}
         resizeHandleComponent={

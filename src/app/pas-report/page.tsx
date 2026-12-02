@@ -14,7 +14,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import SettingsModal from '@/components/SettingsModal';
 import ReportForm from '@/components/form/ReportForm';
 import ReportDocumentView from '@/components/report/ReportDocumentView';
-import { ReportFormData, TestRow, Template, DEFAULT_FORM_DATA, DEFAULT_TESTS, AppSettings, DEFAULT_SETTINGS, migrateToDynamicFields, ExtraPage, is7ColumnReport } from '@/types';
+import { ReportFormData, TestRow, Template, DEFAULT_FORM_DATA, DEFAULT_TESTS, AppSettings, DEFAULT_SETTINGS, migrateToDynamicFields, ExtraPage, SampleImageItem, is7ColumnReport } from '@/types';
 import { supabase } from '@/lib/supabase';
 import { extractAndSaveOptions, pushGlobalSettings } from '@/lib/sync';
 import UnsavedModal, { UnsavedAction } from '@/components/UnsavedModal';
@@ -84,7 +84,7 @@ function EditorContent() {
   });
 
   const [tests, setTests] = useState<TestRow[]>([...DEFAULT_TESTS]);
-  const [sampleImages, setSampleImages] = useState<{id: string, src: string, name?: string}[]>([]);
+  const [sampleImages, setSampleImages] = useState<SampleImageItem[]>([]);
   const [extraPages, setExtraPages] = useState<ExtraPage[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
@@ -259,7 +259,7 @@ function EditorContent() {
       });
     }, 500);
     return () => clearTimeout(timer);
-  }, [formData, tests, isLoaded, historyIndex]);
+  }, [formData, tests, extraPages, isLoaded, historyIndex]);
 
   const handleUndo = () => {
     if (historyIndex > 0) {
@@ -341,7 +341,7 @@ function EditorContent() {
       const autoBackup = true;
       const payload = { formData, tests, sampleImages, extraPages };
       if (autoBackup && formData.reportNo) {
-        extractAndSaveOptions(formData, 'report');
+        extractAndSaveOptions(formData, 'report', tests);
         await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
           upsertReceiptCache({ id: formData.reportNo, password: '', data: payload }).catch(() => {})
         );
@@ -508,14 +508,22 @@ function EditorContent() {
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    files.forEach((file) => {
       const reader = new FileReader();
       reader.onloadend = () => {
-        setSampleImages(prev => [...prev, { id: Date.now().toString() + Math.random(), src: reader.result as string, name: file.name }]);
+        if (typeof reader.result === 'string') {
+          setSampleImages((prev) => [
+            ...prev,
+            { id: `${Date.now()}_${Math.random()}`, src: reader.result as string, name: file.name },
+          ]);
+        }
       };
       reader.readAsDataURL(file);
-    }
+    });
+    e.target.value = '';
   };
 
   const handleSaveTemplate = () => {
@@ -599,7 +607,7 @@ function EditorContent() {
     setIsGenerating(true);
     const targetId = formData.reportNo || filename;
     try {
-      extractAndSaveOptions(formData, 'report');
+      extractAndSaveOptions(formData, 'report', tests);
       const payload = { formData, tests, sampleImages, extraPages };
       await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
         upsertReceiptCache({ id: targetId, password: '', data: payload }).catch(() => {})
@@ -688,22 +696,29 @@ function EditorContent() {
       }
   };
 
+  const handlePrintRef = useRef(handlePrint);
+  const handleSilentSaveRef = useRef(handleSilentSave);
+  useEffect(() => {
+    handlePrintRef.current = handlePrint;
+    handleSilentSaveRef.current = handleSilentSave;
+  });
+
   useEffect(() => {
     const handleGlobalHotkeys = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handleSilentSave(formData.reportNo || 'Untitled');
+        handleSilentSaveRef.current(formData.reportNo || 'Untitled');
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
         e.preventDefault();
-        handlePrint();
+        handlePrintRef.current();
         return;
       }
     };
     window.addEventListener('keydown', handleGlobalHotkeys);
     return () => window.removeEventListener('keydown', handleGlobalHotkeys);
-  }, [formData]);
+  }, [formData.reportNo]);
 
   if (!isLoaded) {
     return <div className="flex h-screen items-center justify-center bg-slate-200 text-gray-500">Initializing editor...</div>;
@@ -821,6 +836,12 @@ function EditorContent() {
             seal={seal}
             onReportingDateChange={(date) => updateField('reportDate', date)}
             onPageCountChange={setRenderedPageCount}
+            onSampleImageRectChange={(id, rect) =>
+              setSampleImages((prev) => prev.map((img) => (img.id === id ? { ...img, ...rect } : img)))
+            }
+            onExtraPageRectChange={(id, rect) =>
+              setExtraPages((prev) => prev.map((page) => (page.id === id ? { ...page, ...rect } : page)))
+            }
             isReadOnly={isGenerating}
           />
         </MobileDocumentViewport>
