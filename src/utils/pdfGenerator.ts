@@ -337,6 +337,11 @@ export async function createDocumentPdf(options: GeneratePdfOptions): Promise<{ 
       // Memory hygiene: zero canvas dimensions to allow immediate garbage collection
       canvas.width = 0;
       canvas.height = 0;
+
+      // Yield briefly between pages so multi-page exports never freeze the UI thread
+      if (i < pageArray.length - 1) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
     }
   } finally {
     // Restore all ancestor transforms, visibility, and scaling

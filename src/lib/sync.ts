@@ -122,6 +122,15 @@ export async function pushGlobalSettings(authoritativeKeys?: string[]) {
   return pushChain;
 }
 
+function dispatchOptionSyncEvent(storageKey?: string) {
+  if (typeof window === 'undefined') return;
+  if (storageKey && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('local-storage-synced', { detail: { storageKey } }));
+  } else {
+    window.dispatchEvent(new Event('local-storage-synced'));
+  }
+}
+
 export function saveOptionToLocalStorage(
   fieldKey: string,
   val: string,
@@ -154,7 +163,7 @@ export function saveOptionToLocalStorage(
   if (!currentOptions.some(o => typeof o === 'string' && o.trim() === trimmed)) {
     currentOptions = [trimmed, ...currentOptions];
     localStorage.setItem(storageKey, JSON.stringify(currentOptions));
-    window.dispatchEvent(new Event('local-storage-synced'));
+    dispatchOptionSyncEvent(storageKey);
     pushGlobalSettings();
   }
 
@@ -189,7 +198,7 @@ export function deleteOptionFromLocalStorage(
 
   const nextOptions = currentOptions.filter(o => o !== optionToDelete);
   localStorage.setItem(storageKey, JSON.stringify(nextOptions));
-  window.dispatchEvent(new Event('local-storage-synced'));
+  dispatchOptionSyncEvent(storageKey);
   pushGlobalSettings([storageKey]);
   return nextOptions;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { Template, DEFAULT_FORM_DATA, DEFAULT_TESTS, DEFAULT_TEMPLATES, ReportStatus, REPORT_STATUS_CONFIG } from '@/types';
@@ -166,16 +166,18 @@ export default function HomePage() {
 
   const isLoading = reportsLoading || templatesLoading;
 
-  const filteredReports = recentReports.filter(report => {
+  const filteredReports = useMemo(() => {
     const term = searchTerm.toLowerCase();
-    const matchesSearch = (
-      report.reportNo.toLowerCase().includes(term) ||
-      report.applicant.toLowerCase().includes(term) ||
-      report.date.toLowerCase().includes(term)
-    );
-    const matchesStatus = statusFilter === 'All' || report.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+    return recentReports.filter(report => {
+      const matchesSearch = (
+        report.reportNo.toLowerCase().includes(term) ||
+        report.applicant.toLowerCase().includes(term) ||
+        report.date.toLowerCase().includes(term)
+      );
+      const matchesStatus = statusFilter === 'All' || report.status === statusFilter;
+      return matchesSearch && matchesStatus;
+    });
+  }, [recentReports, searchTerm, statusFilter]);
 
   const handleUpdateStatus = async (e: React.MouseEvent, id: string, newStatus: ReportStatus, rawData: any) => {
     e.stopPropagation();

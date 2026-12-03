@@ -115,7 +115,7 @@ export function chunkInvoiceItems(items: InvoiceItem[]): InvoiceItem[][] {
   return chunks;
 }
 
-export default function InvoiceDocumentView({
+function InvoiceDocumentView({
   formData,
   items,
   onInvoiceDateChange,
@@ -274,3 +274,5 @@ export default function InvoiceDocumentView({
     </>
   );
 }
+
+export default React.memo(InvoiceDocumentView);

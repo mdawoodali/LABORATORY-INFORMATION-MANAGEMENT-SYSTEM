@@ -1,14 +1,21 @@
-import { get, set } from 'idb-keyval';
+import { del, get, set } from 'idb-keyval';
 import { ensureBackupFolder } from './backupValidator';
 
 export interface CachedReceiptRecord {
   id: string;
   password?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: any;
   created_at?: string;
 }
 
-const CACHE_KEY = 'lims_cached_receipts_v1';
+const LEGACY_CACHE_KEY = 'lims_cached_receipts_v1';
+const INDEX_KEY = 'lims_receipt_index_v2';
+const ITEM_KEY_PREFIX = 'lims_receipt_item_';
+
+function itemKey(id: string): string {
+  return `${ITEM_KEY_PREFIX}${id}`;
+}
 
 function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
@@ -17,7 +24,11 @@ function isTauriEnv(): boolean {
 /**
  * Recursively collects all `.json` receipt backup files inside a Tauri directory.
  */
-async function collectJsonFiles(dirPath: string, readDirFn: any, maxDepth = 6): Promise<string[]> {
+async function collectJsonFiles(
+  dirPath: string,
+  readDirFn: (path: string) => Promise<Array<{ name?: string; isDirectory?: boolean }>>,
+  maxDepth = 6
+): Promise<string[]> {
   if (maxDepth <= 0) return [];
   const results: string[] = [];
   try {
@@ -92,36 +103,47 @@ export async function scanTauriLocalBackups(): Promise<CachedReceiptRecord[]> {
 }
 
 /**
- * Saves receipts fetched from Supabase into IndexedDB for offline resilience.
+ * Saves receipts fetched from Supabase into per-ID IndexedDB entries in small
+ * yielded batches so caching never blocks the main UI thread.
  */
 export async function saveReceiptsCache(receipts: CachedReceiptRecord[]): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
-    await set(CACHE_KEY, receipts);
+    const ids = receipts.filter((r) => Boolean(r?.id)).map((r) => r.id);
+    await set(INDEX_KEY, ids);
+
+    // Write items in small chunks with yields so large base64 payloads don't stall UI
+    for (let i = 0; i < receipts.length; i++) {
+      const r = receipts[i];
+      if (!r?.id) continue;
+      await set(itemKey(r.id), r);
+      if (i % 3 === 2) {
+        await new Promise((res) => setTimeout(res, 16));
+      }
+    }
   } catch (err) {
     console.warn('[OfflineCache] Failed to write IndexedDB cache:', err);
   }
 }
 
 /**
- * Upserts a single receipt into IndexedDB cache (and writes JSON backup in Tauri if available).
+ * Upserts a single receipt into IndexedDB cache in O(1) without rewriting all other reports.
  */
 export async function upsertReceiptCache(receipt: CachedReceiptRecord): Promise<void> {
   if (typeof window === 'undefined' || !receipt?.id) return;
   try {
-    const existing = ((await get(CACHE_KEY)) as CachedReceiptRecord[] | undefined) || [];
-    const idx = existing.findIndex((r) => r.id === receipt.id);
+    const existingItem = (await get(itemKey(receipt.id))) as CachedReceiptRecord | undefined;
     const recordWithTimestamp: CachedReceiptRecord = {
       ...receipt,
-      created_at: receipt.created_at || (idx >= 0 ? existing[idx].created_at : new Date().toISOString()),
+      created_at: receipt.created_at || existingItem?.created_at || new Date().toISOString(),
     };
 
-    const updated =
-      idx >= 0
-        ? existing.map((r, i) => (i === idx ? recordWithTimestamp : r))
-        : [recordWithTimestamp, ...existing];
+    await set(itemKey(receipt.id), recordWithTimestamp);
 
-    await set(CACHE_KEY, updated);
+    const existingIds = ((await get(INDEX_KEY)) as string[] | undefined) || [];
+    if (!existingIds.includes(receipt.id)) {
+      await set(INDEX_KEY, [receipt.id, ...existingIds]);
+    }
   } catch (err) {
     console.warn('[OfflineCache] Failed to upsert cache record:', err);
   }
@@ -133,11 +155,15 @@ export async function upsertReceiptCache(receipt: CachedReceiptRecord): Promise<
 export async function deleteReceiptCache(id: string): Promise<void> {
   if (typeof window === 'undefined' || !id) return;
   try {
-    const existing = ((await get(CACHE_KEY)) as CachedReceiptRecord[] | undefined) || [];
-    await set(
-      CACHE_KEY,
-      existing.filter((r) => r.id !== id)
-    );
+    await del(itemKey(id));
+    const existingIds = ((await get(INDEX_KEY)) as string[] | undefined) || [];
+    if (existingIds.includes(id)) {
+      await set(INDEX_KEY, existingIds.filter((itemId) => itemId !== id));
+    }
+    const legacy = ((await get(LEGACY_CACHE_KEY)) as CachedReceiptRecord[] | undefined);
+    if (Array.isArray(legacy) && legacy.some((r) => r.id === id)) {
+      await set(LEGACY_CACHE_KEY, legacy.filter((r) => r.id !== id));
+    }
   } catch (err) {
     console.warn('[OfflineCache] Failed to delete cache record:', err);
   }
@@ -152,9 +178,18 @@ export async function loadOfflineReceipts(): Promise<CachedReceiptRecord[]> {
   const byId = new Map<string, CachedReceiptRecord>();
 
   try {
-    const cached = ((await get(CACHE_KEY)) as CachedReceiptRecord[] | undefined) || [];
-    for (const item of cached) {
-      if (item?.id) byId.set(item.id, item);
+    const ids = ((await get(INDEX_KEY)) as string[] | undefined) || [];
+    if (ids.length > 0) {
+      const items = await Promise.all(ids.map((id) => get(itemKey(id)) as Promise<CachedReceiptRecord | undefined>));
+      for (const item of items) {
+        if (item?.id) byId.set(item.id, item);
+      }
+    }
+
+    // Merge legacy monolithic cache if present
+    const legacyCached = ((await get(LEGACY_CACHE_KEY)) as CachedReceiptRecord[] | undefined) || [];
+    for (const item of legacyCached) {
+      if (item?.id && !byId.has(item.id)) byId.set(item.id, item);
     }
   } catch {
     // Ignore IDB read failures
@@ -175,10 +210,16 @@ export async function loadOfflineReceipts(): Promise<CachedReceiptRecord[]> {
 }
 
 /**
- * Finds a single cached/backed-up receipt by ID when cloud DB is offline.
+ * Finds a single cached/backed-up receipt by ID in O(1) before falling back to full scan.
  */
 export async function getOfflineReceiptById(id: string): Promise<CachedReceiptRecord | null> {
-  if (!id) return null;
+  if (!id || typeof window === 'undefined') return null;
+  try {
+    const direct = (await get(itemKey(id))) as CachedReceiptRecord | undefined;
+    if (direct?.id) return direct;
+  } catch {
+    // fall through
+  }
   const all = await loadOfflineReceipts();
   return all.find((r) => r.id === id) || null;
 }

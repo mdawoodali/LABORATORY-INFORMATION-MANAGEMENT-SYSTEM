@@ -9,7 +9,7 @@ const EndOfReportMarker = () => (
 );
 
 
-import React, { useState, useEffect, useRef, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, useDeferredValue, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import SettingsModal from '@/components/SettingsModal';
 import ReportForm from '@/components/form/ReportForm';
@@ -22,7 +22,7 @@ import { toast } from 'react-hot-toast';
 import { Undo2, Redo2, ZoomIn, ZoomOut, Printer } from 'lucide-react';
 import { generateDocumentSeal } from '@/utils/cryptoSeal';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
-import { parseReceiptDate } from '@/utils/backupLedger';
+import { parseReceiptDate, computeDataFingerprint } from '@/utils/backupLedger';
 import { paginateReportTests } from '@/utils/reportPagination';
 
 function hideExportArtifacts(): () => void {
@@ -92,10 +92,11 @@ function EditorContent() {
   const initialStateRef = useRef<string>('');
   const allowNavigationRef = useRef(false);
   
-  // Undo/Redo state
+  // Undo/Redo state (base64 extraPage images are cached by ref key so history stays tiny)
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const isUndoRedoAction = React.useRef(false);
+  const extraPageImageCacheRef = useRef<Map<string, string>>(new Map());
 
   // Zoom state
   const [zoom, setZoom] = useState(1);
@@ -105,10 +106,15 @@ function EditorContent() {
 
   useEffect(() => {
     let isMounted = true;
-    generateDocumentSeal(formData.reportNo || '', formData.reportDate || '', tests || []).then(code => {
-      if (isMounted) setSeal(code);
-    });
-    return () => { isMounted = false; };
+    const timer = setTimeout(() => {
+      generateDocumentSeal(formData.reportNo || '', formData.reportDate || '', tests || []).then(code => {
+        if (isMounted) setSeal(code);
+      });
+    }, 250);
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+    };
   }, [formData.reportNo, formData.reportDate, tests]);
 
   const [brandSettings, setBrandSettings] = useState({
@@ -164,12 +170,13 @@ function EditorContent() {
         if (reportData.tests) setTests(loadedTests);
         setSampleImages(loadedImages);
         if (reportData.extraPages) setExtraPages(loadedExtra);
-        initialStateRef.current = JSON.stringify({
+        initialStateRef.current = computeDataFingerprint({
           formData: loadedForm,
           tests: loadedTests,
           sampleImages: loadedImages,
           extraPages: loadedExtra
         });
+        lastBackedUpDataRef.current = initialStateRef.current;
       }
     } catch (e) {
       console.error('Failed to load report:', e);
@@ -198,7 +205,14 @@ function EditorContent() {
   }, [formData.reportNo, brandSettings.companyName]);
 
   const [renderedPageCount, setRenderedPageCount] = useState<number | null>(null);
-  const testPagesCount = Math.max(1, paginateReportTests(tests, formData).length);
+  const deferredFormData = useDeferredValue(formData);
+  const deferredTests = useDeferredValue(tests);
+  const previewFormData = isGenerating ? formData : deferredFormData;
+  const previewTests = isGenerating ? tests : deferredTests;
+  const testPagesCount = useMemo(
+    () => Math.max(1, paginateReportTests(previewTests, previewFormData).length),
+    [previewTests, previewFormData]
+  );
   const totalPages = renderedPageCount ?? (1 + testPagesCount + (sampleImages.length > 0 ? 1 : 0) + extraPages.length);
 
   // Load template or existing report
@@ -228,7 +242,8 @@ function EditorContent() {
           setFormData(newFormData);
           setTests(template.tests);
           sessionStorage.removeItem('sr_template_data');
-          initialStateRef.current = JSON.stringify({ formData: newFormData, tests: template.tests, sampleImages: [], extraPages: [] });
+          initialStateRef.current = computeDataFingerprint({ formData: newFormData, tests: template.tests, sampleImages: [], extraPages: [] });
+          lastBackedUpDataRef.current = initialStateRef.current;
         } catch (e: unknown) {
           console.error('Failed to load template:', e);
         }
@@ -248,7 +263,15 @@ function EditorContent() {
       return;
     }
     const timer = setTimeout(() => {
-      const stateStr = JSON.stringify({ formData, tests, extraPages });
+      const compactExtraPages = extraPages.map((p) => {
+        if (p.image && p.image.length > 512) {
+          const imgKey = `${p.id}_${p.image.length}_${p.image.slice(0, 32)}`;
+          extraPageImageCacheRef.current.set(imgKey, p.image);
+          return { ...p, image: `__imgref:${imgKey}` };
+        }
+        return p;
+      });
+      const stateStr = JSON.stringify({ formData, tests, extraPages: compactExtraPages });
       setHistory(prev => {
         const newHistory = prev.slice(0, historyIndex + 1);
         if (newHistory.length > 0 && newHistory[newHistory.length - 1] === stateStr) return prev;
@@ -261,6 +284,15 @@ function EditorContent() {
     return () => clearTimeout(timer);
   }, [formData, tests, extraPages, isLoaded, historyIndex]);
 
+  const restoreHistoryExtraPages = (rawPages: ExtraPage[] = []): ExtraPage[] =>
+    rawPages.map((p) => {
+      if (typeof p.image === 'string' && p.image.startsWith('__imgref:')) {
+        const key = p.image.slice('__imgref:'.length);
+        return { ...p, image: extraPageImageCacheRef.current.get(key) ?? null };
+      }
+      return p;
+    });
+
   const handleUndo = () => {
     if (historyIndex > 0) {
       isUndoRedoAction.current = true;
@@ -269,7 +301,7 @@ function EditorContent() {
       const parsed = JSON.parse(history[newIndex]);
       setFormData(parsed.formData);
       setTests(parsed.tests);
-      setExtraPages(parsed.extraPages || []);
+      setExtraPages(restoreHistoryExtraPages(parsed.extraPages || []));
     }
   };
 
@@ -281,7 +313,7 @@ function EditorContent() {
       const parsed = JSON.parse(history[newIndex]);
       setFormData(parsed.formData);
       setTests(parsed.tests);
-      setExtraPages(parsed.extraPages || []);
+      setExtraPages(restoreHistoryExtraPages(parsed.extraPages || []));
     }
   };
 
@@ -380,7 +412,8 @@ function EditorContent() {
           password: '',
           data: payload
         });
-        initialStateRef.current = JSON.stringify({ formData, tests, sampleImages, extraPages });
+        initialStateRef.current = computeDataFingerprint({ formData, tests, sampleImages, extraPages });
+        lastBackedUpDataRef.current = initialStateRef.current;
         
         if (!isSilent) {
           setIsSuccess(true);
@@ -402,23 +435,26 @@ function EditorContent() {
     };
 
   const lastBackedUpDataRef = React.useRef<string>('');
+  const autoSaveMountedRef = React.useRef(false);
 
   useEffect(() => {
     if (!isLoaded || typeof window === 'undefined') return;
-    
-    const currentData = JSON.stringify({ formData, tests, sampleImages, extraPages });
-    
-    // Set initial baseline so we don't save immediately on load
-    if (lastBackedUpDataRef.current === '') {
-      lastBackedUpDataRef.current = currentData;
+
+    // Skip initial mount baseline without synchronously stringifying multi-MB images on every keystroke
+    if (!autoSaveMountedRef.current) {
+      autoSaveMountedRef.current = true;
+      if (lastBackedUpDataRef.current === '') {
+        lastBackedUpDataRef.current = computeDataFingerprint({ formData, tests, sampleImages, extraPages });
+      }
       return;
     }
 
-    if (currentData === lastBackedUpDataRef.current) return;
-
-    // Debounce auto-save by 3 seconds of inactivity
+    // Debounce auto-save by 3 seconds of inactivity (fingerprint runs only after typing pauses)
     const timer = setTimeout(async () => {
       try {
+        const currentFp = computeDataFingerprint({ formData, tests, sampleImages, extraPages });
+        if (currentFp === lastBackedUpDataRef.current) return;
+
         const payload = { formData, tests, sampleImages, extraPages };
         if (formData.reportNo) {
           import('@/utils/offlineCache').then(({ upsertReceiptCache }) => {
@@ -430,8 +466,8 @@ function EditorContent() {
             data: payload
           }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
         }
-          
-        lastBackedUpDataRef.current = currentData;
+
+        lastBackedUpDataRef.current = currentFp;
       } catch (e) {
         // silent fail for auto-save
       }
@@ -554,8 +590,8 @@ function EditorContent() {
     if (!isLoaded) return false;
 
     if (initialStateRef.current) {
-      const currentStr = JSON.stringify({ formData, tests, sampleImages, extraPages });
-      if (currentStr === initialStateRef.current) return false;
+      const currentFp = computeDataFingerprint({ formData, tests, sampleImages, extraPages });
+      if (currentFp === initialStateRef.current) return false;
     }
 
     if (!reportId && !templateId) {
@@ -720,6 +756,24 @@ function EditorContent() {
     return () => window.removeEventListener('keydown', handleGlobalHotkeys);
   }, [formData.reportNo]);
 
+  const handleReportingDateChange = useCallback((date: string) => {
+    setFormData(prev => ({ ...prev, reportDate: date }));
+  }, []);
+
+  const handleSampleImageRectChange = useCallback(
+    (id: string, rect: { x: number; y: number; width: number; height: number }) => {
+      setSampleImages((prev) => prev.map((img) => (img.id === id ? { ...img, ...rect } : img)));
+    },
+    []
+  );
+
+  const handleExtraPageRectChange = useCallback(
+    (id: string, rect: { x: number; y: number; width: number; height: number }) => {
+      setExtraPages((prev) => prev.map((page) => (page.id === id ? { ...page, ...rect } : page)));
+    },
+    []
+  );
+
   if (!isLoaded) {
     return <div className="flex h-screen items-center justify-center bg-slate-200 text-gray-500">Initializing editor...</div>;
   }
@@ -829,19 +883,15 @@ function EditorContent() {
 
         <MobileDocumentViewport pageCount={totalPages} onScaleChange={setZoom}>
           <ReportDocumentView
-            formData={formData}
-            tests={tests}
+            formData={previewFormData}
+            tests={previewTests}
             sampleImages={sampleImages}
             extraPages={extraPages}
             seal={seal}
-            onReportingDateChange={(date) => updateField('reportDate', date)}
+            onReportingDateChange={handleReportingDateChange}
             onPageCountChange={setRenderedPageCount}
-            onSampleImageRectChange={(id, rect) =>
-              setSampleImages((prev) => prev.map((img) => (img.id === id ? { ...img, ...rect } : img)))
-            }
-            onExtraPageRectChange={(id, rect) =>
-              setExtraPages((prev) => prev.map((page) => (page.id === id ? { ...page, ...rect } : page)))
-            }
+            onSampleImageRectChange={handleSampleImageRectChange}
+            onExtraPageRectChange={handleExtraPageRectChange}
             isReadOnly={isGenerating}
           />
         </MobileDocumentViewport>

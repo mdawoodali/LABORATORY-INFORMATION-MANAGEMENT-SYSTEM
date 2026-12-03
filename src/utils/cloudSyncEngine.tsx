@@ -18,12 +18,44 @@ import toast from 'react-hot-toast';
 
 let isSyncRunning = false;
 let lastSyncTimestamp = 0;
+let followUpTimer: ReturnType<typeof setTimeout> | null = null;
+
+const SYNC_THROTTLE_MS = 120_000; // 2 minutes between automatic focus checks
+const MAX_DOCS_PER_PASS = 2; // Cap offscreen PDF renders per idle pass so UI never freezes
 
 /**
  * Checks if running inside Tauri desktop environment
  */
 export function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+}
+
+/**
+ * Returns true if the user is actively editing a document, so background PDF
+ * rasterization never competes with typing or clicks.
+ */
+function isInActiveEditorRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname || '';
+  return (
+    path.startsWith('/pas-report') ||
+    path.startsWith('/invoice') ||
+    path.startsWith('/pqs-letterhead') ||
+    path.startsWith('/editor')
+  );
+}
+
+function waitForIdleFrame(minDelayMs = 350): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void })
+          .requestIdleCallback(() => resolve(), { timeout: 1000 });
+      } else {
+        resolve();
+      }
+    }, minDelayMs);
+  });
 }
 
 /**
@@ -156,14 +188,19 @@ async function buildOffscreenDocumentDOM(receipt: CloudReceiptRecord): Promise<{
  * Automatically checks Supabase for files created or edited from mobile/web,
  * and creates the folder-wise backup on the user's decided location (Desktop LIMS BACKUP).
  */
-export async function syncCloudFilesToLocalDesktop(): Promise<number> {
+export async function syncCloudFilesToLocalDesktop(forceFollowUp = false): Promise<number> {
   if (!isTauriEnvironment()) {
     return 0;
   }
 
-  // Throttle sync to once every 30 seconds to prevent background loop thrashing
+  // Never hijack the main thread while the user is actively editing a document or tab is hidden
+  if (isInActiveEditorRoute() || (typeof document !== 'undefined' && document.hidden)) {
+    return 0;
+  }
+
+  // Throttle sync to prevent background loop thrashing on repeated window focus
   const now = Date.now();
-  if (now - lastSyncTimestamp < 30000) {
+  if (!forceFollowUp && now - lastSyncTimestamp < SYNC_THROTTLE_MS) {
     return 0;
   }
 
@@ -173,6 +210,7 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
 
   isSyncRunning = true;
   lastSyncTimestamp = now;
+  let hasMorePending = false;
 
   try {
     const { desktopDir } = await import('@tauri-apps/api/path');
@@ -212,6 +250,16 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
     let newlySyncedCount = 0;
 
     for (const receipt of receipts) {
+      // Stop immediately if user navigated into an editor mid-sync
+      if (isInActiveEditorRoute()) {
+        hasMorePending = true;
+        break;
+      }
+      if (newlySyncedCount >= MAX_DOCS_PER_PASS) {
+        hasMorePending = true;
+        break;
+      }
+
       try {
         const type = (receipt.data?.type || 'report') as 'report' | 'invoice' | 'letterhead';
         const folderCategory = type === 'invoice' ? 'INVOICES' : type === 'letterhead' ? 'Letterhead' : 'REPORTS';
@@ -246,6 +294,13 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
 
         if (ledgerEntry && ledgerEntry.hash === cloudHash && (recordedPathExists || targetPathExists)) {
           continue; // Already safely backed up with identical content
+        }
+
+        // Yield to UI thread before mounting and rasterizing high-DPI PDF offscreen
+        await waitForIdleFrame(400);
+        if (isInActiveEditorRoute()) {
+          hasMorePending = true;
+          break;
         }
 
         // Render PDF offscreen using exact unified component
@@ -285,5 +340,12 @@ export async function syncCloudFilesToLocalDesktop(): Promise<number> {
     return 0;
   } finally {
     isSyncRunning = false;
+    if (hasMorePending && !isInActiveEditorRoute()) {
+      if (followUpTimer) clearTimeout(followUpTimer);
+      followUpTimer = setTimeout(() => {
+        followUpTimer = null;
+        syncCloudFilesToLocalDesktop(true).catch(() => {});
+      }, 4000);
+    }
   }
 }

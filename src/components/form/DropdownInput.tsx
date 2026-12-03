@@ -13,7 +13,7 @@ interface DropdownInputProps {
   multiline?: boolean;
 }
 
-export default function DropdownInput({
+function DropdownInput({
   value,
   onChange,
   fieldKey,
@@ -61,9 +61,12 @@ export default function DropdownInput({
     }
   }, [fieldKey, storageKey, defaultOptionsKey]);
 
-  // Listen for sync updates
+  // Listen for targeted sync updates (ignore broadcasts meant for other fields)
   useEffect(() => {
-    const handleSync = () => {
+    const handleSync = (event: Event) => {
+      const targetKey = (event as CustomEvent<{ storageKey?: string }>)?.detail?.storageKey;
+      if (targetKey && targetKey !== storageKey) return;
+
       const fallback: string[] = JSON.parse(defaultOptionsKey);
       const saved = localStorage.getItem(storageKey);
       if (saved) {
@@ -79,8 +82,9 @@ export default function DropdownInput({
     return () => window.removeEventListener('local-storage-synced', handleSync);
   }, [storageKey, defaultOptionsKey]);
 
-  // Click outside to close
+  // Attach click-outside listener ONLY while this dropdown is open
   useEffect(() => {
+    if (!isOpen) return;
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
@@ -90,7 +94,7 @@ export default function DropdownInput({
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  }, [isOpen]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (isOpen) {
@@ -335,3 +339,5 @@ export default function DropdownInput({
     </div>
   );
 }
+
+export default React.memo(DropdownInput);

@@ -1,7 +1,7 @@
 /* eslint-disable */
 "use client";
 
-import React, { useState, useEffect, useRef, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, useDeferredValue, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { extractAndSaveOptions } from '@/lib/sync';
@@ -152,22 +152,24 @@ function InvoiceContent() {
   }, [formData.invoiceNo]);
 
   const lastBackedUpDataRef = React.useRef<string>('');
+  const autoSaveMountedRef = React.useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !formData.invoiceNo) return;
-    
-    const currentData = JSON.stringify({ formData, items });
-    
-    // Set initial baseline
-    if (lastBackedUpDataRef.current === '') {
-      lastBackedUpDataRef.current = currentData;
+
+    if (!autoSaveMountedRef.current) {
+      autoSaveMountedRef.current = true;
+      if (lastBackedUpDataRef.current === '') {
+        lastBackedUpDataRef.current = JSON.stringify({ formData, items });
+      }
       return;
     }
 
-    if (currentData === lastBackedUpDataRef.current) return;
-
     const timer = setTimeout(async () => {
       try {
+        const currentData = JSON.stringify({ formData, items });
+        if (currentData === lastBackedUpDataRef.current) return;
+
         const { supabase } = await import('@/lib/supabase');
         extractAndSaveOptions(formData, 'invoice');
         const payload = { formData, items, type: 'invoice' };
@@ -179,7 +181,7 @@ function InvoiceContent() {
             password: '',
             data: payload
           }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
-          
+
         lastBackedUpDataRef.current = currentData;
       } catch (e) {}
     }, 3000);
@@ -187,7 +189,14 @@ function InvoiceContent() {
     return () => clearTimeout(timer);
   }, [formData, items]);
 
-  const chunks = chunkInvoiceItems(items);
+  const deferredFormData = useDeferredValue(formData);
+  const deferredItems = useDeferredValue(items);
+  const previewFormData = isGenerating ? formData : deferredFormData;
+  const previewItems = isGenerating ? items : deferredItems;
+  const chunks = useMemo(() => chunkInvoiceItems(previewItems), [previewItems]);
+  const handleInvoiceDateChange = useCallback((date: string) => {
+    setFormData(prev => ({ ...prev, invoiceDate: date }));
+  }, []);
 
   const updateItem = (id: string, field: string, value: string | number) => {
     setItems(items.map(item => item.id === id ? { ...item, [field]: value } : item));
@@ -601,9 +610,9 @@ function InvoiceContent() {
         </div>
         <MobileDocumentViewport pageCount={chunks.length}>
           <InvoiceDocumentView
-            formData={formData}
-            items={items}
-            onInvoiceDateChange={(date) => updateField('invoiceDate', date)}
+            formData={previewFormData}
+            items={previewItems}
+            onInvoiceDateChange={handleInvoiceDateChange}
             isReadOnly={isGenerating}
           />
         </MobileDocumentViewport>

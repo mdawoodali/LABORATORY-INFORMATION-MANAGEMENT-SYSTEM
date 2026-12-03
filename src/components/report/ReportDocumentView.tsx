@@ -34,7 +34,7 @@ export interface ReportDocumentViewProps {
 const MIN_FOOTER_CLEARANCE_PX = 20;
 const MIN_RUNTIME_CELL_PAD_Y = 4;
 
-export default function ReportDocumentView({
+function ReportDocumentView({
   formData,
   tests,
   sampleImage,
@@ -353,3 +353,5 @@ export default function ReportDocumentView({
     </div>
   );
 }
+
+export default React.memo(ReportDocumentView);

@@ -11,6 +11,13 @@ export interface SyncedLedgerEntry {
  * key reordering never invalidates local vs cloud equality checks.
  */
 export function canonicalJsonStringify(value: unknown): string {
+  if (typeof value === 'string' && value.length > 4096) {
+    // Fast deterministic digest for multi-MB base64 images without blocking the main thread
+    const mid = Math.floor(value.length / 2);
+    return JSON.stringify(
+      `__blob:${value.length}:${value.slice(0, 512)}:${value.slice(mid, mid + 512)}:${value.slice(-512)}`
+    );
+  }
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
   }
