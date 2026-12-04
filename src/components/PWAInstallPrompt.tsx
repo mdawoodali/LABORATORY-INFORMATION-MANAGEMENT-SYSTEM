@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { Download, Share, PlusSquare, X, Smartphone, Check } from 'lucide-react';
+import { Download, Share, PlusSquare, X, Smartphone } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -17,27 +17,26 @@ export default function PWAInstallPrompt({ variant = 'banner' }: { variant?: 'ba
   const [isInstalled, setIsInstalled] = useState(false);
 
   useEffect(() => {
-    // 1. Check if running inside desktop Tauri binary
-    const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
-    if (isTauri) {
-      setIsStandalone(true);
-      return;
-    }
+    const initTimer = setTimeout(() => {
+      // 1. Check if running inside desktop Tauri binary
+      const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+      if (isTauri) {
+        setIsStandalone(true);
+        return;
+      }
 
-    // 2. Check if already running as installed PWA (standalone)
-    const checkStandalone = () => {
-      const isStandaloneMode = 
+      // 2. Check if already running as installed PWA (standalone)
+      const isStandaloneMode =
         window.matchMedia('(display-mode: standalone)').matches ||
         (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
         document.referrer.includes('android-app://');
       setIsStandalone(isStandaloneMode);
-    };
-    checkStandalone();
 
-    // 3. Check if iOS Safari
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIOSDevice = /iphone|ipad|ipod/.test(userAgent) && !(window as unknown as { MSStream?: unknown }).MSStream;
-    setIsIOS(isIOSDevice);
+      // 3. Check if iOS Safari
+      const userAgent = window.navigator.userAgent.toLowerCase();
+      const isIOSDevice = /iphone|ipad|ipod/.test(userAgent) && !(window as unknown as { MSStream?: unknown }).MSStream;
+      setIsIOS(isIOSDevice);
+    }, 0);
 
     // 4. Capture beforeinstallprompt for Android / Chrome / Edge
     const handleBeforeInstallPrompt = (e: Event) => {
@@ -54,6 +53,7 @@ export default function PWAInstallPrompt({ variant = 'banner' }: { variant?: 'ba
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      clearTimeout(initTimer);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };

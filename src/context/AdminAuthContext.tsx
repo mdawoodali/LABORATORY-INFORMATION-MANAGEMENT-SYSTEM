@@ -27,21 +27,24 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    try {
-      if (typeof window !== 'undefined') {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const session: AdminAuthSession = JSON.parse(raw);
-          if (session && session.email === ADMIN_EMAIL && session.token) {
-            setIsAuthenticated(true);
+    const timer = setTimeout(() => {
+      try {
+        if (typeof window !== 'undefined') {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const session: AdminAuthSession = JSON.parse(raw);
+            if (session && session.email === ADMIN_EMAIL && session.token) {
+              setIsAuthenticated(true);
+            }
           }
         }
+      } catch (e) {
+        console.warn('Failed to parse admin session:', e);
+      } finally {
+        setIsLoading(false);
       }
-    } catch (e) {
-      console.warn('Failed to parse admin session:', e);
-    } finally {
-      setIsLoading(false);
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const login = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {

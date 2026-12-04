@@ -24,6 +24,10 @@ import { generateDocumentSeal } from '@/utils/cryptoSeal';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
 import { parseReceiptDate, computeDataFingerprint } from '@/utils/backupLedger';
 import { paginateReportTests } from '@/utils/reportPagination';
+import { findClientProfile, harvestClientProfileFromRecord } from '@/utils/clientProfiles';
+import { TestPack, instantiateTestPackRows } from '@/utils/testPacks';
+import { INVOICE_HANDOFF_KEY, InvoiceToReportHandoff } from '@/utils/invoiceToReport';
+import { SaveStatus } from '@/components/SaveStatusBadge';
 
 function hideExportArtifacts(): () => void {
   const hiddenElements: { el: HTMLElement; prev: string }[] = [];
@@ -59,6 +63,7 @@ function EditorContent() {
   const searchParams = useSearchParams();
   const templateId = searchParams.get('template');
   const reportId = searchParams.get('report') || searchParams.get('id');
+  const fromInvoice = searchParams.get('fromInvoice');
 
   const [formData, setFormData] = useState<ReportFormData>(() => {
     const today = new Date();
@@ -88,6 +93,7 @@ function EditorContent() {
   const [extraPages, setExtraPages] = useState<ExtraPage[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [isLoaded, setIsLoaded] = useState(false);
   const initialStateRef = useRef<string>('');
   const allowNavigationRef = useRef(false);
@@ -177,6 +183,8 @@ function EditorContent() {
           extraPages: loadedExtra
         });
         lastBackedUpDataRef.current = initialStateRef.current;
+        setSaveStatus('saved');
+        harvestClientProfileFromRecord({ formData: loadedForm }, false);
       }
     } catch (e) {
       console.error('Failed to load report:', e);
@@ -215,9 +223,31 @@ function EditorContent() {
   );
   const totalPages = renderedPageCount ?? (1 + testPagesCount + (sampleImages.length > 0 ? 1 : 0) + extraPages.length);
 
-  // Load template or existing report
+  // Load template, invoice handoff, or existing report
   useEffect(() => {
-    if (templateId) {
+    if (fromInvoice) {
+      const handoffRaw = sessionStorage.getItem(INVOICE_HANDOFF_KEY);
+      if (handoffRaw) {
+        try {
+          const handoff: InvoiceToReportHandoff = JSON.parse(handoffRaw);
+          if (handoff?.formData) {
+            setFormData(handoff.formData);
+            setTests(handoff.tests && handoff.tests.length > 0 ? handoff.tests : [...DEFAULT_TESTS]);
+            sessionStorage.removeItem(INVOICE_HANDOFF_KEY);
+            initialStateRef.current = '';
+            lastBackedUpDataRef.current = '';
+            setSaveStatus('unsaved');
+            toast.success(
+              handoff.sourceInvoiceNo
+                ? `Pre-filled from Invoice #${handoff.sourceInvoiceNo}`
+                : 'Pre-filled from Invoice!'
+            );
+          }
+        } catch (e: unknown) {
+          console.error('Failed to parse invoice handoff:', e);
+        }
+      }
+    } else if (templateId) {
       const templateData = sessionStorage.getItem('sr_template_data');
       if (templateData) {
         try {
@@ -253,7 +283,7 @@ function EditorContent() {
     }
      
     setIsLoaded(true);
-  }, [templateId, reportId]);
+  }, [templateId, reportId, fromInvoice]);
 
   // Capture history (debounced)
   useEffect(() => {
@@ -374,6 +404,8 @@ function EditorContent() {
       const payload = { formData, tests, sampleImages, extraPages };
       if (autoBackup && formData.reportNo) {
         extractAndSaveOptions(formData, 'report', tests);
+        harvestClientProfileFromRecord({ formData }, true);
+        setSaveStatus('saving');
         await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
           upsertReceiptCache({ id: formData.reportNo, password: '', data: payload }).catch(() => {})
         );
@@ -383,9 +415,15 @@ function EditorContent() {
             password: '',
             data: payload
           });
-          if (error) console.error("Supabase Error:", error);
+          if (error) {
+            console.error("Supabase Error:", error);
+            setSaveStatus('offline');
+          } else {
+            setSaveStatus('saved');
+          }
         } catch (cloudErr) {
           console.warn("Supabase unavailable during report save:", cloudErr);
+          setSaveStatus('offline');
         }
       }
 
@@ -449,27 +487,42 @@ function EditorContent() {
       return;
     }
 
+    setSaveStatus('unsaved');
+
     // Debounce auto-save by 3 seconds of inactivity (fingerprint runs only after typing pauses)
     const timer = setTimeout(async () => {
       try {
         const currentFp = computeDataFingerprint({ formData, tests, sampleImages, extraPages });
-        if (currentFp === lastBackedUpDataRef.current) return;
+        if (currentFp === lastBackedUpDataRef.current) {
+          setSaveStatus('saved');
+          return;
+        }
 
+        setSaveStatus('saving');
         const payload = { formData, tests, sampleImages, extraPages };
+        harvestClientProfileFromRecord({ formData }, false);
         if (formData.reportNo) {
           import('@/utils/offlineCache').then(({ upsertReceiptCache }) => {
             upsertReceiptCache({ id: formData.reportNo, password: '', data: payload }).catch(() => {});
           });
-          supabase.from('receipts').upsert({
+          const { error } = await supabase.from('receipts').upsert({
             id: formData.reportNo,
             password: '',
             data: payload
-          }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
+          });
+          if (error) {
+            console.error("Supabase Error:", error);
+            setSaveStatus('offline');
+          } else {
+            setSaveStatus('saved');
+          }
+        } else {
+          setSaveStatus('saved');
         }
 
         lastBackedUpDataRef.current = currentFp;
       } catch (e) {
-        // silent fail for auto-save
+        setSaveStatus('offline');
       }
     }, 3000);
 
@@ -481,15 +534,43 @@ function EditorContent() {
   };
 
   const updateDynamicField = (id: string, value: string) => {
+    let autoFilledCompany: string | null = null;
     setFormData(prev => {
       const dynamicFields = prev.dynamicFields && prev.dynamicFields.length > 0 ? [...prev.dynamicFields] : migrateToDynamicFields(prev);
       const index = dynamicFields.findIndex(f => f.id === id);
       if (index !== -1) {
         dynamicFields[index] = { ...dynamicFields[index], value };
+
+        // Smart Client Auto-Fill when Applicant matches a saved client profile
+        const editedLabel = dynamicFields[index].label.trim().toUpperCase();
+        if (editedLabel === 'APPLICANT' && value.trim()) {
+          const profile = findClientProfile(value);
+          if (profile) {
+            let filledAny = false;
+            for (let i = 0; i < dynamicFields.length; i++) {
+              const lbl = dynamicFields[i].label.trim().toUpperCase();
+              const cur = (dynamicFields[i].value || '').trim();
+              if (!cur) {
+                if (lbl === 'ADDRESS' && profile.address) {
+                  dynamicFields[i] = { ...dynamicFields[i], value: profile.address };
+                  filledAny = true;
+                } else if ((lbl.includes('PHONE') || lbl === 'CONTACT') && profile.phone) {
+                  dynamicFields[i] = { ...dynamicFields[i], value: profile.phone };
+                  filledAny = true;
+                }
+              }
+            }
+            if (filledAny) autoFilledCompany = profile.name;
+          }
+        }
+
         return { ...prev, dynamicFields };
       }
       return prev;
     });
+    if (autoFilledCompany) {
+      toast.success(`Auto-filled saved details for ${autoFilledCompany}`, { duration: 2200 });
+    }
   };
 
   const renameDynamicField = (id: string, newLabel: string) => {
@@ -541,6 +622,61 @@ function EditorContent() {
 
   const removeTest = (id: string) => {
     setTests(tests.filter(t => t.id !== id));
+  };
+
+  const moveTest = (id: string, direction: 'up' | 'down') => {
+    setTests((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      if (idx === -1) return prev;
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const duplicateTest = (id: string) => {
+    setTests((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      if (idx === -1) return prev;
+      const copy: TestRow = {
+        ...prev[idx],
+        id: `${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      };
+      const next = [...prev];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
+  };
+
+  const markAllEmptyPass = () => {
+    setTests((prev) =>
+      prev.map((t) => (t.result?.trim() ? t : { ...t, result: 'Pass' }))
+    );
+    toast.success('Marked empty results as Pass');
+  };
+
+  const handleApplyTestPack = (pack: TestPack, mode: 'append' | 'replace') => {
+    const is7Col = is7ColumnReport(formData, tests);
+    const packRows = instantiateTestPackRows(pack, is7Col);
+    setTests((prev) => {
+      const isOnlySingleBlank =
+        prev.length === 1 &&
+        !prev[0].test?.trim() &&
+        !prev[0].method?.trim() &&
+        !prev[0].value?.trim() &&
+        !prev[0].result?.trim();
+      if (mode === 'replace' || isOnlySingleBlank) {
+        return packRows;
+      }
+      return [...prev, ...packRows];
+    });
+    if (pack.sampleDetails && !formData.sampleDetails?.trim()) {
+      updateField('sampleDetails', pack.sampleDetails);
+    }
+    toast.success(`Inserted "${pack.name}" (${packRows.length} rows)`);
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -825,12 +961,17 @@ function EditorContent() {
           addTest={addTest}
           updateTest={updateTest}
           removeTest={removeTest}
+          moveTest={moveTest}
+          duplicateTest={duplicateTest}
+          markAllEmptyPass={markAllEmptyPass}
+          onApplyTestPack={handleApplyTestPack}
           sampleImages={sampleImages}
           handleImageUpload={handleImageUpload}
           removeImage={(id) => setSampleImages(prev => prev.filter(img => img.id !== id))}
           handlePrint={handlePrint}
           isGenerating={isGenerating}
           isSuccess={isSuccess}
+          saveStatus={saveStatus}
           onSaveTemplate={handleSaveTemplate}
           onGoHome={() => {
             if (isDirty()) {

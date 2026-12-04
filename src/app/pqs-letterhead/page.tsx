@@ -44,6 +44,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ZoomIn, ZoomOut, ArrowLeft, Printer, Type, Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, Heading1, Heading2, Heading3, Palette, Strikethrough, List, ListOrdered, Highlighter, AlignJustify, Baseline, Trash2 } from 'lucide-react';
 import { Rnd } from 'react-rnd';
 import UnsavedModal, { UnsavedAction } from '@/components/UnsavedModal';
+import SaveStatusBadge, { SaveStatus } from '@/components/SaveStatusBadge';
 
 function LetterheadContent() {
   const router = useRouter();
@@ -52,6 +53,7 @@ function LetterheadContent() {
     const [filename, setFilename] = useState('');
   const [zoom, setZoom] = useState(1);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
 
   const [showStamp, setShowStamp] = useState(false);
   const [stampPos, setStampPos] = useState({ x: 500, y: 700 });
@@ -481,6 +483,7 @@ function LetterheadContent() {
 
   const handleSilentSave = async (fallbackName: string) => {
     setIsGenerating(true);
+    setSaveStatus('saving');
     const targetId = (filename && filename.trim()) || fallbackName || 'Untitled-Letterhead';
     const payload = buildLetterheadPayload();
 
@@ -490,14 +493,16 @@ function LetterheadContent() {
       );
       try {
         const { supabase } = await import('@/lib/supabase');
-        await supabase.from('receipts').upsert({
+        const { error } = await supabase.from('receipts').upsert({
           id: targetId,
           password: '',
           data: payload,
           created_at: new Date().toISOString()
         });
+        setSaveStatus(error ? 'offline' : 'saved');
       } catch (err) {
         console.error(err);
+        setSaveStatus('offline');
       }
     }
 
@@ -746,6 +751,7 @@ function LetterheadContent() {
 
   const handlePrint = async () => {
     setIsGenerating(true);
+    setSaveStatus('saving');
     const targetId = (filename && filename.trim()) || 'Untitled-Letterhead';
     const payload = buildLetterheadPayload();
     
@@ -756,14 +762,16 @@ function LetterheadContent() {
       );
       try {
         const { supabase } = await import('@/lib/supabase');
-        await supabase.from('receipts').upsert({
+        const { error } = await supabase.from('receipts').upsert({
           id: targetId,
           password: '',
           data: payload,
           created_at: new Date().toISOString()
         });
+        setSaveStatus(error ? 'offline' : 'saved');
       } catch (err) {
         console.error('Failed to save to dashboard:', err);
+        setSaveStatus('offline');
       }
     }
 
@@ -829,7 +837,8 @@ function LetterheadContent() {
       />
       {/* Sidebar */}
       <div className="w-full md:w-[400px] h-auto md:h-full bg-white border-r border-slate-200 flex flex-col z-20 shadow-xl md:shadow-none no-print overflow-hidden shrink-0">
-        <div className="flex-none p-4 md:p-6 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
+        <div className="flex-none p-4 md:p-5 border-b border-slate-200 bg-slate-50 flex flex-col gap-2.5">
+          <div className="flex justify-between items-center gap-2">
           <button onClick={() => {
             if (isDirty()) {
               setUnsavedAction('BACK');
@@ -841,22 +850,22 @@ function LetterheadContent() {
           }} className="p-2 -ml-2 text-slate-500 hover:text-slate-800 hover:bg-slate-200 rounded-xl transition-all" title="Back to Home">
             <ArrowLeft size={20} />
           </button>
-          
-          
-  <div className="flex items-center gap-2">
-    <input 
-      type="text" 
-      placeholder="File # (letth-1234)"
-      value={filename}
-      onChange={(e) => setFilename(e.target.value)}
-      className="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#002f6c] w-32 md:w-48"
-    />
-    <button onClick={handlePrint} className="flex items-center gap-2 bg-[#002f6c] text-white px-4 py-2 rounded-xl text-sm font-semibold hover:bg-[#001f4d] transition-all shadow-md hover:shadow-lg active:scale-95">
-      <Printer size={16} />
-      <span>Print / PDF</span>
-    </button>
-  </div>
-  
+          <SaveStatusBadge status={saveStatus} />
+          <button onClick={handlePrint} className="flex items-center gap-2 bg-[#002f6c] text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold hover:bg-[#001f4d] transition-all shadow-md hover:shadow-lg active:scale-95">
+            <Printer size={15} />
+            <span>Print / PDF</span>
+          </button>
+          </div>
+          <input 
+            type="text" 
+            placeholder="File # (letth-1234)"
+            value={filename}
+            onChange={(e) => {
+              setFilename(e.target.value);
+              setSaveStatus('unsaved');
+            }}
+            className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#002f6c]"
+          />
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">

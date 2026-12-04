@@ -1,7 +1,10 @@
 import React from 'react';
-import { Printer, Plus, Trash2, Image as ImageIcon, X, ArrowLeft, Save, Settings, ChevronDown } from 'lucide-react';
+import { Printer, Plus, Trash2, Image as ImageIcon, X, ArrowLeft, Save, ChevronDown, ArrowUp, ArrowDown, Copy, CheckCheck, Layers } from 'lucide-react';
 import { ReportFormData, TestRow, migrateToDynamicFields, ExtraPage, is7ColumnReport, REPORT_STATUS_CONFIG, ReportStatus } from '@/types';
 import DropdownInput from './DropdownInput';
+import SaveStatusBadge, { SaveStatus } from '@/components/SaveStatusBadge';
+import { TestPack, loadTestPacks, saveTestPack, deleteTestPack } from '@/utils/testPacks';
+import { toast } from 'react-hot-toast';
 
 interface ReportFormProps {
   formData: ReportFormData;
@@ -10,6 +13,10 @@ interface ReportFormProps {
   addTest: () => void;
   updateTest: (id: string, field: keyof TestRow, value: string) => void;
   removeTest: (id: string) => void;
+  moveTest?: (id: string, direction: 'up' | 'down') => void;
+  duplicateTest?: (id: string) => void;
+  markAllEmptyPass?: () => void;
+  onApplyTestPack?: (pack: TestPack, mode: 'append' | 'replace') => void;
   sampleImages: {id: string, src: string, name?: string}[];
   handleImageUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   removeImage: (id: string) => void;
@@ -26,6 +33,7 @@ interface ReportFormProps {
   setExtraPages?: (pages: ExtraPage[]) => void;
   isGenerating?: boolean;
   isSuccess?: boolean;
+  saveStatus?: SaveStatus;
   password?: string;
   setPassword?: (val: string) => void;
 }
@@ -37,13 +45,16 @@ export default function ReportForm({
   addTest,
   updateTest,
   removeTest,
+  moveTest,
+  duplicateTest,
+  markAllEmptyPass,
+  onApplyTestPack,
   sampleImages,
   handleImageUpload,
   removeImage,
   handlePrint,
   onSaveTemplate,
   onGoHome,
-  onOpenSettings,
   brandSettings,
   updateDynamicField,
   renameDynamicField,
@@ -53,18 +64,29 @@ export default function ReportForm({
   setExtraPages,
   isGenerating,
   isSuccess,
-  password = "",
-  setPassword = () => {}
+  saveStatus,
 }: ReportFormProps) {
   const [isPage1FieldsOpen, setIsPage1FieldsOpen] = React.useState(false);
   const [isPage2TestsOpen, setIsPage2TestsOpen] = React.useState(false);
   const [isPage3AppendixOpen, setIsPage3AppendixOpen] = React.useState(false);
+  const [testPacks, setTestPacks] = React.useState<TestPack[]>(() => loadTestPacks());
+  const [isPacksMenuOpen, setIsPacksMenuOpen] = React.useState(false);
+  const [isSavingPack, setIsSavingPack] = React.useState(false);
+  const [packName, setPackName] = React.useState('');
+
+  React.useEffect(() => {
+    const refresh = () => setTestPacks(loadTestPacks());
+    window.addEventListener('local-storage-synced', refresh);
+    return () => window.removeEventListener('local-storage-synced', refresh);
+  }, []);
+
   const is7Column = is7ColumnReport(formData, tests);
+  const hasEmptyResults = tests.some((t) => !t.result?.trim());
   return (
     <div className="w-full md:w-[450px] bg-white border-r shadow-lg flex flex-col z-10 no-print h-full md:h-screen">
       <div className="p-4 border-b bg-slate-900 text-white flex flex-col gap-3 shrink-0">
         
-        {/* Top row: Back + Title */}
+        {/* Top row: Back + Title + Live Save Status */}
         <div className="flex items-center gap-3">
           {onGoHome && (
             <button onClick={onGoHome} className="bg-white/10 hover:bg-white/20 p-2 rounded-lg transition-all">
@@ -75,6 +97,7 @@ export default function ReportForm({
              <img src={brandSettings.logoBase64} alt="Logo" className="w-8 h-8 object-contain rounded-md bg-white p-0.5" />
           )}
           <h2 className="font-bold text-lg tracking-wider flex-1 truncate">L.I.M.S</h2>
+          {saveStatus && <SaveStatusBadge status={saveStatus} dark />}
         </div>
 
         <div className="flex gap-2">
@@ -338,11 +361,186 @@ export default function ReportForm({
             </div>
           </div>
           
+          {/* Reusable Test Packs Bar */}
+          {onApplyTestPack && (
+            <div className="mb-3 rounded-lg border border-blue-200/80 bg-blue-50/50 p-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPacksMenuOpen((v) => !v);
+                    setIsSavingPack(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 font-bold text-blue-800 hover:text-blue-950 transition-colors"
+                >
+                  <Layers size={13} />
+                  <span>Test Packs ({testPacks.length})</span>
+                  <ChevronDown size={13} className={`transition-transform ${isPacksMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSavingPack((v) => !v);
+                    setIsPacksMenuOpen(false);
+                    setPackName('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-semibold text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors"
+                >
+                  <Plus size={11} /> Save Current as Pack
+                </button>
+              </div>
+
+              {isSavingPack && (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={packName}
+                    onChange={(e) => setPackName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && packName.trim()) {
+                        const updated = saveTestPack(packName, tests, {
+                          sampleDetails: formData.sampleDetails,
+                          is7Col: is7Column,
+                        });
+                        setTestPacks(updated);
+                        setIsSavingPack(false);
+                        setPackName('');
+                        toast.success(`Saved Test Pack "${packName.trim()}"`);
+                      } else if (e.key === 'Escape') {
+                        setIsSavingPack(false);
+                      }
+                    }}
+                    placeholder="e.g. ISO EN-15343 Pellets"
+                    className="flex-1 min-w-0 rounded border border-blue-300 bg-white px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-blue-500"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    disabled={!packName.trim()}
+                    onClick={() => {
+                      const trimmed = packName.trim();
+                      if (!trimmed) return;
+                      const updated = saveTestPack(trimmed, tests, {
+                        sampleDetails: formData.sampleDetails,
+                        is7Col: is7Column,
+                      });
+                      setTestPacks(updated);
+                      setIsSavingPack(false);
+                      setPackName('');
+                      toast.success(`Saved Test Pack "${trimmed}"`);
+                    }}
+                    className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700 disabled:opacity-40"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsSavingPack(false)}
+                    className="rounded p-1 text-slate-500 hover:bg-slate-200"
+                    title="Cancel"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+
+              {isPacksMenuOpen && (
+                <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto">
+                  {testPacks.length === 0 ? (
+                    <p className="text-[11px] italic text-slate-500 py-1">
+                      No saved packs yet. Add your recurring test rows and click &quot;Save Current as Pack&quot;.
+                    </p>
+                  ) : (
+                    testPacks.map((pack) => (
+                      <div
+                        key={pack.id}
+                        className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-slate-800 truncate">{pack.name}</div>
+                          <div className="text-[10px] text-slate-400">{pack.rows.length} test row{pack.rows.length !== 1 ? 's' : ''}</div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onApplyTestPack(pack, 'append');
+                              setIsPacksMenuOpen(false);
+                            }}
+                            className="rounded bg-blue-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-blue-700"
+                            title="Insert pack rows into this report"
+                          >
+                            Insert
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTestPacks(deleteTestPack(pack.id));
+                              toast.success(`Removed pack "${pack.name}"`);
+                            }}
+                            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            title="Delete Test Pack"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="space-y-3">
-            {tests.map((test) => (
+            {tests.map((test, testIdx) => (
               <div key={test.id} className="border border-slate-200 bg-slate-50 p-3 rounded-lg relative shadow-sm hover:shadow transition-all">
-                <div className="absolute -top-2 -right-2">
-                   <button onClick={() => removeTest(test.id)} className="bg-slate-800 text-white rounded-full p-1.5 hover:bg-red-600 transition-colors shadow"><Trash2 size={12} /></button>
+                <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-200/70">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Row #{testIdx + 1}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {moveTest && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={testIdx === 0}
+                          onClick={() => moveTest(test.id, 'up')}
+                          className="p-1 rounded text-slate-500 hover:bg-slate-200 hover:text-slate-800 disabled:opacity-30 transition-colors"
+                          title="Move Row Up"
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testIdx === tests.length - 1}
+                          onClick={() => moveTest(test.id, 'down')}
+                          className="p-1 rounded text-slate-500 hover:bg-slate-200 hover:text-slate-800 disabled:opacity-30 transition-colors"
+                          title="Move Row Down"
+                        >
+                          <ArrowDown size={12} />
+                        </button>
+                      </>
+                    )}
+                    {duplicateTest && (
+                      <button
+                        type="button"
+                        onClick={() => duplicateTest(test.id)}
+                        className="p-1 rounded text-slate-500 hover:bg-blue-100 hover:text-blue-700 transition-colors"
+                        title="Duplicate Row"
+                      >
+                        <Copy size={12} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeTest(test.id)}
+                      className="p-1 rounded bg-slate-800 text-white hover:bg-red-600 transition-colors shadow-xs"
+                      title="Remove Row"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3 mb-2">
                   <div className="col-span-2">
@@ -391,7 +589,25 @@ export default function ReportForm({
               </div>
             ))}
           </div>
-          <button onClick={addTest} className="mt-4 w-full border-2 border-dashed border-slate-300 text-slate-600 rounded-lg py-3 text-sm font-bold hover:border-blue-400 hover:text-blue-600 hover:bg-blue-50 transition-all flex justify-center items-center gap-2"><Plus size={16}/> ADD TEST ROW</button>
+          <div className="mt-4 flex gap-2">
+            <button
+              type="button"
+              onClick={addTest}
+              className="flex-1 border-2 border-dashed border-slate-300 text-slate-600 rounded-lg py-2.5 text-xs sm:text-sm font-bold hover:border-blue-400 hover:text-blue-600 hover:bg-blue-50 transition-all flex justify-center items-center gap-1.5"
+            >
+              <Plus size={16} /> ADD TEST ROW
+            </button>
+            {markAllEmptyPass && hasEmptyResults && (
+              <button
+                type="button"
+                onClick={markAllEmptyPass}
+                className="px-3 py-2.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold transition-all flex items-center gap-1.5 shrink-0"
+                title="Set all empty Result cells to Pass"
+              >
+                <CheckCheck size={15} /> All Pass
+              </button>
+            )}
+          </div>
             </>
           )}
         </section>

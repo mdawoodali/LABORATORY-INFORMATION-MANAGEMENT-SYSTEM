@@ -1,20 +1,45 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { Template, DEFAULT_FORM_DATA, DEFAULT_TESTS, DEFAULT_TEMPLATES, ReportStatus, REPORT_STATUS_CONFIG } from '@/types';
-import { FileText, Clock, ChevronRight, Search, Plus, Trash2, Edit2, Copy, Settings, Layout, Download, ChevronDown, Check, LogOut, ShieldCheck, AlertTriangle, RefreshCw, HardDrive } from 'lucide-react';
+import { FileText, Clock, ChevronRight, Search, Plus, Trash2, Edit2, Copy, Settings, Layout, Download, ChevronDown, Check, LogOut, AlertTriangle, RefreshCw, HardDrive, FilePlus2, ArrowUpDown, Calendar, Command, X } from 'lucide-react';
 import TemplateUploadToast from '@/components/TemplateUploadToast';
 import { toast } from 'react-hot-toast';
 import PQSWordmark from '@/components/report/PQSWordmark';
 import { motion } from 'framer-motion';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import packageJson from '../../package.json';
-import { pushGlobalSettings } from '@/lib/sync';
+import { pushGlobalSettings, pullGlobalSettings } from '@/lib/sync';
 import PWAInstallPrompt from '@/components/PWAInstallPrompt';
 import { useAdminAuth } from '@/context/AdminAuthContext';
 import { saveReceiptsCache, loadOfflineReceipts, deleteReceiptCache, upsertReceiptCache, CachedReceiptRecord } from '@/utils/offlineCache';
+import { harvestClientProfileFromRecord } from '@/utils/clientProfiles';
+import { stageReportFromInvoice } from '@/utils/invoiceToReport';
+import { syncCloudFilesToLocalDesktop, isTauriEnvironment } from '@/utils/cloudSyncEngine';
+import CommandPalette from '@/components/CommandPalette';
+
+function generateRandomSixDigits(): number {
+  return Math.floor(100000 + Math.random() * 900000);
+}
+
+type FileTypeFilter = 'all' | 'report' | 'invoice' | 'letterhead';
+type DateRangeFilter = 'all' | 'today' | 'week' | 'month';
+type SortOption = 'newest' | 'oldest' | 'applicant' | 'fileNo';
+
+interface DashboardRow {
+  id: string;
+  reportNo: string;
+  applicant: string;
+  date: string;
+  timestamp: number;
+  password: string;
+  type: string;
+  status: ReportStatus;
+  searchableText: string;
+  rawData: Record<string, unknown>;
+}
 
 export default function HomePage() {
   const router = useRouter();
@@ -31,7 +56,7 @@ export default function HomePage() {
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [isOfflineFallback, setIsOfflineFallback] = useState(false);
 
-  const mapReceiptToRow = (r: CachedReceiptRecord) => {
+  const mapReceiptToRow = (r: CachedReceiptRecord): DashboardRow => {
     const applicantField = r.data?.formData?.dynamicFields?.find((f: Record<string, unknown>) => f.label === 'APPLICANT');
     let applicantValue = 'Untitled';
     if (r.data?.type === 'invoice') {
@@ -42,16 +67,27 @@ export default function HomePage() {
 
     const rawStatus = r.data?.formData?.status as ReportStatus | undefined;
     const status: ReportStatus = rawStatus || (r.data?.type === 'invoice' ? 'Dispatched' : 'Approved');
+    const ts = r.created_at ? new Date(r.created_at).getTime() : 0;
+
+    // Build extra search index (sample description, sampleDetails, test names)
+    const testNames = Array.isArray(r.data?.tests)
+      ? r.data.tests.map((t: { test?: string; method?: string }) => `${t?.test || ''} ${t?.method || ''}`).join(' ')
+      : Array.isArray(r.data?.items)
+        ? r.data.items.map((it: { test?: string; method?: string }) => `${it?.test || ''} ${it?.method || ''}`).join(' ')
+        : '';
+    const sampleDetails = String(r.data?.formData?.sampleDetails || '');
 
     return {
       id: r.id,
       reportNo: r.id,
       applicant: applicantValue,
       date: r.created_at ? new Date(r.created_at).toLocaleDateString() : '-',
+      timestamp: Number.isNaN(ts) ? 0 : ts,
       password: r.data?.type === 'invoice' ? '-' : (r.password || '-'),
       type: r.data?.type || 'report',
       status,
-      rawData: r.data
+      searchableText: `${sampleDetails} ${testNames}`.trim(),
+      rawData: (r.data || {}) as Record<string, unknown>
     };
   };
 
@@ -78,6 +114,10 @@ export default function HomePage() {
           setCloudError(null);
           setIsOfflineFallback(false);
           saveReceiptsCache(reports as CachedReceiptRecord[]).catch(() => {});
+          // Harvest saved client profiles silently from fetched reports/invoices
+          (reports as CachedReceiptRecord[]).forEach((rec) => {
+            harvestClientProfileFromRecord(rec.data, false);
+          });
           return reports.map(mapReceiptToRow);
         }
       } catch (err: unknown) {
@@ -86,6 +126,7 @@ export default function HomePage() {
         setCloudError(msg || 'Unable to connect to cloud database.');
         const offlineRecords = await loadOfflineReceipts();
         setIsOfflineFallback(true);
+        offlineRecords.forEach((rec) => harvestClientProfileFromRecord(rec.data, false));
         return offlineRecords.map(mapReceiptToRow);
       }
 
@@ -95,7 +136,24 @@ export default function HomePage() {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | ReportStatus>('All');
+  const [typeFilter, setTypeFilter] = useState<FileTypeFilter>('all');
+  const [dateRangeFilter, setDateRangeFilter] = useState<DateRangeFilter>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [activeStatusDropdown, setActiveStatusDropdown] = useState<string | null>(null);
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [isManualSyncing, setIsManualSyncing] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<{ oldId: string; newId: string } | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const [templates, setTemplates] = useState<Template[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(true);
@@ -167,26 +225,62 @@ export default function HomePage() {
   const isLoading = reportsLoading || templatesLoading;
 
   const filteredReports = useMemo(() => {
-    const term = searchTerm.toLowerCase();
-    return recentReports.filter(report => {
-      const matchesSearch = (
+    const term = searchTerm.trim().toLowerCase();
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000;
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+    const list = recentReports.filter((report) => {
+      const matchesSearch =
+        !term ||
         report.reportNo.toLowerCase().includes(term) ||
         report.applicant.toLowerCase().includes(term) ||
-        report.date.toLowerCase().includes(term)
-      );
-      const matchesStatus = statusFilter === 'All' || report.status === statusFilter;
-      return matchesSearch && matchesStatus;
-    });
-  }, [recentReports, searchTerm, statusFilter]);
+        report.date.toLowerCase().includes(term) ||
+        report.searchableText.toLowerCase().includes(term);
 
-  const handleUpdateStatus = async (e: React.MouseEvent, id: string, newStatus: ReportStatus, rawData: any) => {
+      const matchesStatus = statusFilter === 'All' || report.status === statusFilter;
+      const matchesType = typeFilter === 'all' || report.type === typeFilter;
+
+      let matchesDate = true;
+      if (dateRangeFilter === 'today') {
+        matchesDate = report.timestamp >= startOfToday;
+      } else if (dateRangeFilter === 'week') {
+        matchesDate = report.timestamp >= startOfWeek;
+      } else if (dateRangeFilter === 'month') {
+        matchesDate = report.timestamp >= startOfMonth;
+      }
+
+      return matchesSearch && matchesStatus && matchesType && matchesDate;
+    });
+
+    const sorted = [...list];
+    if (sortBy === 'oldest') {
+      sorted.sort((a, b) => a.timestamp - b.timestamp);
+    } else if (sortBy === 'applicant') {
+      sorted.sort((a, b) => a.applicant.localeCompare(b.applicant));
+    } else if (sortBy === 'fileNo') {
+      sorted.sort((a, b) => a.reportNo.localeCompare(b.reportNo));
+    } else {
+      sorted.sort((a, b) => b.timestamp - a.timestamp);
+    }
+    return sorted;
+  }, [recentReports, searchTerm, statusFilter, typeFilter, dateRangeFilter, sortBy]);
+
+  const handleUpdateStatus = async (
+    e: React.MouseEvent,
+    id: string,
+    newStatus: ReportStatus,
+    rawData: Record<string, unknown>
+  ) => {
     e.stopPropagation();
     setActiveStatusDropdown(null);
     try {
+      const prevFormData = (rawData?.formData as Record<string, unknown> | undefined) || {};
       const updatedData = {
         ...rawData,
         formData: {
-          ...rawData?.formData,
+          ...prevFormData,
           status: newStatus
         }
       };
@@ -260,7 +354,7 @@ export default function HomePage() {
 
   const [isCopying, setIsCopying] = useState<string | null>(null);
 
-  const handleCopyReport = async (e: React.MouseEvent, report: { id: string; type: string; [key: string]: unknown }) => {
+  const handleCopyReport = async (e: React.MouseEvent, report: Pick<DashboardRow, 'id' | 'type'>) => {
     e.stopPropagation();
     if (isCopying) return;
 
@@ -286,7 +380,7 @@ export default function HomePage() {
       const type = (original.data?.type || report.type || 'report').toLowerCase();
 
       for (let attempts = 0; attempts < 10; attempts++) {
-        const random6 = Math.floor(100000 + Math.random() * 900000);
+        const random6 = generateRandomSixDigits();
         if (type === 'invoice' || String(report.id).startsWith('pqs-')) {
           const d = new Date();
           const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -326,7 +420,7 @@ export default function HomePage() {
           duplicatedData.formData.invoiceNo = newId;
         }
         if (Array.isArray(duplicatedData.formData.dynamicFields)) {
-          duplicatedData.formData.dynamicFields.forEach((f: any) => {
+          duplicatedData.formData.dynamicFields.forEach((f: { label?: string; value?: string }) => {
             const lbl = (f?.label || '').toUpperCase();
             if (lbl.includes('REPORT NO') || lbl.includes('REPORT #') || lbl.includes('INVOICE NO') || lbl.includes('INVOICE #')) {
               f.value = newId;
@@ -335,16 +429,18 @@ export default function HomePage() {
         }
       }
 
+      const createdAt = new Date().toISOString();
       const { error: insertErr } = await supabase.from('receipts').insert({
         id: newId,
         password: '',
         data: duplicatedData,
-        created_at: new Date().toISOString()
+        created_at: createdAt
       });
 
       if (insertErr) {
         toast.error(`Failed to duplicate: ${insertErr.message}`, { id: toastId });
       } else {
+        await upsertReceiptCache({ id: newId, password: '', data: duplicatedData, created_at: createdAt });
         queryClient.invalidateQueries({ queryKey: ['recentReports'] });
         toast.success(`Duplicated as ${newId}!`, { id: toastId });
       }
@@ -356,52 +452,129 @@ export default function HomePage() {
     }
   };
 
-  const handleRenameReport = async (e: React.MouseEvent, oldId: string) => {
+  const handleRenameReport = (e: React.MouseEvent, oldId: string) => {
     e.stopPropagation();
-    const newId = prompt(`Rename ${oldId} to:`, oldId);
-    if (newId && newId !== oldId) {
+    setRenameTarget({ oldId, newId: oldId });
+  };
+
+  const submitRenameReport = async () => {
+    if (!renameTarget) return;
+    const oldId = renameTarget.oldId;
+    const newId = renameTarget.newId.trim();
+    if (!newId || newId === oldId) {
+      setRenameTarget(null);
+      return;
+    }
+
+    const toastId = toast.loading(`Renaming ${oldId} → ${newId}...`);
+    try {
       const { data } = await supabase.from('receipts').select('*').eq('id', oldId).single();
-      if (data) {
-        data.id = newId;
-        const { error } = await supabase.from('receipts').insert(data);
-        if (!error) {
-          await supabase.from('receipts').delete().eq('id', oldId);
-          queryClient.invalidateQueries({ queryKey: ['recentReports'] });
-          toast.success("Report renamed!");
-        } else {
-          toast.error("Failed to rename. Name might already exist.");
+      if (!data) {
+        toast.error("Could not find file to rename.", { id: toastId });
+        return;
+      }
+
+      const updatedDocData = JSON.parse(JSON.stringify(data.data || {}));
+      if (updatedDocData.formData) {
+        if (updatedDocData.formData.reportNo !== undefined) {
+          updatedDocData.formData.reportNo = newId;
+        }
+        if (updatedDocData.formData.invoiceNo !== undefined) {
+          updatedDocData.formData.invoiceNo = newId;
+        }
+        if (Array.isArray(updatedDocData.formData.dynamicFields)) {
+          updatedDocData.formData.dynamicFields.forEach((f: { label?: string; value?: string }) => {
+            const lbl = (f?.label || '').toUpperCase();
+            if (lbl.includes('REPORT NO') || lbl.includes('REPORT #') || lbl.includes('INVOICE NO') || lbl.includes('INVOICE #')) {
+              f.value = newId;
+            }
+          });
         }
       }
+
+      const { error } = await supabase.from('receipts').insert({
+        ...data,
+        id: newId,
+        data: updatedDocData,
+      });
+
+      if (!error) {
+        await supabase.from('receipts').delete().eq('id', oldId);
+        await deleteReceiptCache(oldId);
+        await upsertReceiptCache({
+          id: newId,
+          password: data.password || '',
+          data: updatedDocData,
+          created_at: data.created_at,
+        });
+        queryClient.invalidateQueries({ queryKey: ['recentReports'] });
+        toast.success(`Renamed to ${newId}!`, { id: toastId });
+        setRenameTarget(null);
+      } else {
+        toast.error("Failed to rename. File # might already exist.", { id: toastId });
+      }
+    } catch {
+      toast.error("Failed to rename file.", { id: toastId });
     }
   };
 
-  const handleNewReport = () => {
-    window.location.href = '/pas-report/';
+  const handleCreateReportFromInvoice = (e: React.MouseEvent, report: DashboardRow) => {
+    e.stopPropagation();
+    const raw = report.rawData || {};
+    const invForm = (raw.formData as Record<string, unknown>) || {};
+    const invItems = Array.isArray(raw.items) ? raw.items : [];
+    stageReportFromInvoice(invForm, invItems, report.reportNo);
+    router.push('/pas-report/?fromInvoice=1');
   };
 
-  const handleOpenTemplate = (template: Template) => {
+  const handleSyncNow = async () => {
+    if (isManualSyncing) return;
+    setIsManualSyncing(true);
+    const toastId = toast.loading('Syncing cloud data...');
+    try {
+      await pullGlobalSettings();
+      await queryClient.invalidateQueries({ queryKey: ['recentReports'] });
+      if (isTauriEnvironment()) {
+        const synced = await syncCloudFilesToLocalDesktop(true);
+        toast.success(
+          synced > 0
+            ? `Synced! Backed up ${synced} updated file${synced > 1 ? 's' : ''} locally.`
+            : 'All cloud files & local backups are up to date!',
+          { id: toastId }
+        );
+      } else {
+        toast.success('Cloud files & dropdown options synced!', { id: toastId });
+      }
+    } catch {
+      toast.error('Sync failed. Check connection.', { id: toastId });
+    } finally {
+      setIsManualSyncing(false);
+    }
+  };
+
+  const handleOpenTemplate = useCallback((template: Template) => {
     if (template.id === 'pqs-letterhead') {
-      window.location.href = '/pqs-letterhead/';
+      router.push('/pqs-letterhead/');
       return;
     }
     if (template.id === 'pqs-invoice' || template.id === 'pas-invoice') {
-      window.location.href = '/invoice/';
+      router.push('/invoice/');
       return;
     }
     // All report templates use the modern PQS Report engine (/pas-report/)
     sessionStorage.setItem('sr_template_data', JSON.stringify(template));
-    window.location.href = '/pas-report/?template=' + template.id;
-  };
+    router.push('/pas-report/?template=' + template.id);
+  }, [router]);
 
-  const handleOpenReport = (report: Record<string, unknown>) => {
+  const handleOpenReport = useCallback((report: { type: string; reportNo: string }) => {
     if (report.type === 'invoice') {
-      window.location.href = '/invoice/?id=' + report.reportNo;
+      router.push('/invoice/?id=' + encodeURIComponent(report.reportNo));
     } else if (report.type === 'letterhead') {
-      window.location.href = '/pqs-letterhead/?id=' + report.reportNo;
+      router.push('/pqs-letterhead/?id=' + encodeURIComponent(report.reportNo));
     } else {
-      window.location.href = '/pas-report/?id=' + report.reportNo;
+      router.push('/pas-report/?id=' + encodeURIComponent(report.reportNo));
     }
-  };
+  }, [router]);
 
   return (
     <div className="min-h-screen bg-[#f3f3f3] font-sans">
@@ -424,7 +597,27 @@ export default function HomePage() {
         <nav className="flex items-center gap-2" aria-label="Administrative controls">
           <PWAInstallPrompt variant="button" />
           <button
-            onClick={() => window.location.href = '/settings/'}
+            type="button"
+            onClick={() => setIsPaletteOpen(true)}
+            className="hidden sm:flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 px-3 py-2 rounded-lg transition-all text-xs text-slate-600 font-medium cursor-pointer border border-slate-200"
+            title="Quick Search & Actions (Ctrl+K)"
+          >
+            <Command size={13} />
+            <span>Quick Jump</span>
+            <kbd className="text-[10px] font-mono bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-500">Ctrl+K</kbd>
+          </button>
+          <button
+            type="button"
+            onClick={handleSyncNow}
+            disabled={isManualSyncing || reportsFetching}
+            className="flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-[#2b579a] px-3 py-2 rounded-lg transition-all text-xs sm:text-sm font-medium border border-blue-200 cursor-pointer"
+            title="Sync Cloud Data & Backups Now"
+          >
+            <RefreshCw size={14} className={isManualSyncing || reportsFetching ? 'animate-spin' : ''} />
+            <span className="hidden sm:inline">{isManualSyncing ? 'Syncing...' : 'Sync Now'}</span>
+          </button>
+          <button
+            onClick={() => router.push('/settings/')}
             className="flex items-center gap-1.5 sm:gap-2 bg-gray-100 hover:bg-gray-200 px-3 sm:px-4 py-2 rounded-lg transition-all text-xs sm:text-sm text-gray-700 cursor-pointer"
             title="System Settings"
           >
@@ -563,18 +756,85 @@ export default function HomePage() {
                 {filteredReports.length}
               </span>
             </div>
-            <div className="relative w-full sm:w-64">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Search size={14} className="text-gray-400" />
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              {/* Date Range Selector */}
+              <div className="relative flex items-center">
+                <Calendar size={13} className="absolute left-2.5 text-gray-400 pointer-events-none" />
+                <select
+                  value={dateRangeFilter}
+                  onChange={(e) => setDateRangeFilter(e.target.value as DateRangeFilter)}
+                  className="pl-7 pr-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-[#2b579a]"
+                  aria-label="Filter by date range"
+                >
+                  <option value="all">All Time</option>
+                  <option value="today">Today</option>
+                  <option value="week">Last 7 Days</option>
+                  <option value="month">This Month</option>
+                </select>
               </div>
-              <input
-                type="text"
-                placeholder="Search by date, file #, applicant..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#2b579a] transition-shadow bg-white"
-              />
+
+              {/* Sort Selector */}
+              <div className="relative flex items-center">
+                <ArrowUpDown size={13} className="absolute left-2.5 text-gray-400 pointer-events-none" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortOption)}
+                  className="pl-7 pr-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-[#2b579a]"
+                  aria-label="Sort files"
+                >
+                  <option value="newest">Newest First</option>
+                  <option value="oldest">Oldest First</option>
+                  <option value="applicant">Applicant A–Z</option>
+                  <option value="fileNo">File #</option>
+                </select>
+              </div>
+
+              {/* Search Bar */}
+              <div className="relative flex-1 sm:w-64 sm:flex-none">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                  <Search size={14} className="text-gray-400" />
+                </div>
+                <input
+                  type="text"
+                  placeholder="Search file #, client, test..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-3 py-1.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#2b579a] transition-shadow bg-white"
+                />
+              </div>
             </div>
+          </div>
+
+          {/* File Type Filter Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-1 scrollbar-none text-xs">
+            {(
+              [
+                { id: 'all', label: 'All Types' },
+                { id: 'report', label: 'Reports' },
+                { id: 'invoice', label: 'Invoices' },
+                { id: 'letterhead', label: 'Letterheads' },
+              ] as { id: FileTypeFilter; label: string }[]
+            ).map((tab) => {
+              const count =
+                tab.id === 'all'
+                  ? recentReports.length
+                  : recentReports.filter((r) => r.type === tab.id).length;
+              const isActive = typeFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setTypeFilter(tab.id)}
+                  className={`px-3 py-1 rounded-lg font-semibold transition-all shrink-0 ${
+                    isActive
+                      ? 'bg-slate-800 text-white shadow-xs'
+                      : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'
+                  }`}
+                >
+                  {tab.label} <span className="opacity-70 text-[10px]">({count})</span>
+                </button>
+              );
+            })}
           </div>
 
           {/* Offline / Cloud Connection Banner */}
@@ -729,6 +989,16 @@ export default function HomePage() {
 
                       <div className="flex items-center justify-between border-t border-gray-100 pt-2.5 mt-0.5" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center gap-2">
+                          {report.type === 'invoice' && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleCreateReportFromInvoice(e, report)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                              title="Create Lab Report from this Invoice"
+                            >
+                              <FilePlus2 size={13} /> Report
+                            </button>
+                          )}
                           <button
                             onClick={(e) => handleCopyReport(e, report)}
                             disabled={isCopying === report.id}
@@ -835,6 +1105,16 @@ export default function HomePage() {
                         <td className="px-6 py-4 text-gray-500">{report.date}</td>
                         <td className="px-6 py-4 text-right">
                           <div className="flex items-center justify-end gap-3">
+                            {report.type === 'invoice' && (
+                              <button
+                                type="button"
+                                onClick={(e) => handleCreateReportFromInvoice(e, report)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                                title="Create Lab Report pre-filled from this Invoice"
+                              >
+                                <FilePlus2 size={13} /> Create Report
+                              </button>
+                            )}
                             <button onClick={(e) => handleCopyReport(e, report)} disabled={isCopying === report.id} className="text-gray-400 hover:text-emerald-600 transition-colors disabled:opacity-50" title="Duplicate File"><Copy size={16} /></button>
                             <button onClick={(e) => handleRenameReport(e, report.id)} className="text-gray-400 hover:text-blue-600 transition-colors" title="Rename"><Edit2 size={16} /></button>
                             <button onClick={(e) => handleDeleteReport(e, report.id)} className="text-gray-400 hover:text-red-600 transition-colors" title="Delete"><Trash2 size={16} /></button>
@@ -862,6 +1142,75 @@ export default function HomePage() {
           </div>
         </footer>
       </main>
+
+      {/* Ctrl+K Quick Command Palette */}
+      <CommandPalette
+        isOpen={isPaletteOpen}
+        onClose={() => setIsPaletteOpen(false)}
+        files={recentReports}
+        onOpenFile={(file) => handleOpenReport(file)}
+        onNewReport={() => router.push('/pas-report/')}
+        onNewInvoice={() => router.push('/invoice/')}
+        onNewLetterhead={() => router.push('/pqs-letterhead/')}
+        onOpenSettings={() => router.push('/settings/')}
+        onSyncNow={handleSyncNow}
+      />
+
+      {/* Custom Rename Modal (replaces native browser prompt) */}
+      {renameTarget && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setRenameTarget(null);
+          }}
+        >
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="font-bold text-sm text-slate-800">Rename File #{renameTarget.oldId}</h3>
+              <button
+                type="button"
+                onClick={() => setRenameTarget(null)}
+                className="p-1 rounded-md text-slate-400 hover:bg-slate-200 hover:text-slate-600"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <label className="block text-xs font-semibold text-slate-600">New File #</label>
+              <input
+                type="text"
+                value={renameTarget.newId}
+                onChange={(e) => setRenameTarget({ ...renameTarget, newId: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void submitRenameReport();
+                  else if (e.key === 'Escape') setRenameTarget(null);
+                }}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#2b579a]"
+                autoFocus
+              />
+              <p className="text-[11px] text-slate-400">
+                Updates both the database ID and the Report/Invoice # inside the document.
+              </p>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRenameTarget(null)}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void submitRenameReport()}
+                className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2b579a] text-white hover:bg-[#1e4178] transition-colors"
+              >
+                Rename
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

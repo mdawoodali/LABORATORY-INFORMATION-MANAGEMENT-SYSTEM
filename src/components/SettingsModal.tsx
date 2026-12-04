@@ -30,7 +30,12 @@ export default function SettingsModal({ onClose, brandSettings, setBrandSettings
     const updatedSettings = { ...localSettings, logoBase64: '' };
     setBrandSettings(updatedSettings);
     localStorage.setItem('sr_brand_settings', JSON.stringify(updatedSettings));
-    localStorage.setItem('sr_settings', JSON.stringify({ autoBackup }));
+    let existingSettings: Record<string, unknown> = {};
+    try {
+      const raw = localStorage.getItem('sr_settings');
+      if (raw) existingSettings = JSON.parse(raw);
+    } catch {}
+    localStorage.setItem('sr_settings', JSON.stringify({ ...existingSettings, autoBackup }));
     import('@/lib/sync').then(m => m.pushGlobalSettings());
     toast.success("Settings saved successfully!");
     onClose();

@@ -5,13 +5,16 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, useDeferredVa
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { extractAndSaveOptions } from '@/lib/sync';
-import { Printer, ArrowLeft, Plus, Trash2, Mail } from 'lucide-react';
+import { Printer, ArrowLeft, Plus, Trash2, FileText } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import UnsavedModal, { UnsavedAction } from '@/components/UnsavedModal';
 import DropdownInput from '@/components/form/DropdownInput';
 import MobileDocumentViewport from '@/components/MobileDocumentViewport';
 import InvoiceDocumentView, { convertInvoiceDate, chunkInvoiceItems } from '@/components/invoice/InvoiceDocumentView';
 import { parseReceiptDate } from '@/utils/backupLedger';
+import SaveStatusBadge, { SaveStatus } from '@/components/SaveStatusBadge';
+import { findClientProfile, harvestClientProfileFromRecord } from '@/utils/clientProfiles';
+import { stageReportFromInvoice } from '@/utils/invoiceToReport';
 
 const convertDate = convertInvoiceDate;
 
@@ -21,6 +24,7 @@ function InvoiceContent() {
   const id = searchParams?.get('id');
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [isLoading, setIsLoading] = useState(!!id);
   const initialStateRef = useRef<string>('');
   const allowNavigationRef = useRef(false);
@@ -42,7 +46,45 @@ function InvoiceContent() {
   };
 
   const updateField = (field: keyof typeof formData, value: string) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    let autoFilledCompany: string | null = null;
+    setFormData(prev => {
+      const next = { ...prev, [field]: value };
+      if (field === 'customerName' && value.trim()) {
+        const profile = findClientProfile(value);
+        if (profile) {
+          let filledAny = false;
+          if (!next.companyAddress.trim() && profile.address) {
+            next.companyAddress = profile.address;
+            filledAny = true;
+          }
+          if (!next.responsiblePerson.trim() && profile.contactPerson) {
+            next.responsiblePerson = profile.contactPerson;
+            filledAny = true;
+          }
+          if (!next.contactDetail.trim() && profile.phone) {
+            next.contactDetail = profile.phone;
+            filledAny = true;
+          }
+          if (!next.email.trim() && profile.email) {
+            next.email = profile.email;
+            filledAny = true;
+          }
+          if (!next.ntn.trim() && profile.ntn) {
+            next.ntn = profile.ntn;
+            filledAny = true;
+          }
+          if (!next.otherInformation.trim() && profile.otherInformation) {
+            next.otherInformation = profile.otherInformation;
+            filledAny = true;
+          }
+          if (filledAny) autoFilledCompany = profile.name;
+        }
+      }
+      return next;
+    });
+    if (autoFilledCompany) {
+      toast.success(`Auto-filled saved details for ${autoFilledCompany}`, { duration: 2200 });
+    }
   };
 
   const [formData, setFormData] = useState({
@@ -127,6 +169,7 @@ function InvoiceContent() {
           setFormData(loadedForm);
           setItems(loadedItems);
           initialStateRef.current = JSON.stringify({ formData: loadedForm, items: loadedItems });
+          harvestClientProfileFromRecord({ type: 'invoice', formData: loadedForm }, false);
         }
         setTimeout(() => setIsLoading(false), 0);
       };
@@ -165,25 +208,44 @@ function InvoiceContent() {
       return;
     }
 
+    setSaveStatus('unsaved');
+
     const timer = setTimeout(async () => {
       try {
         const currentData = JSON.stringify({ formData, items });
-        if (currentData === lastBackedUpDataRef.current) return;
+        if (currentData === lastBackedUpDataRef.current) {
+          setSaveStatus('saved');
+          return;
+        }
 
+        setSaveStatus('saving');
         const { supabase } = await import('@/lib/supabase');
         extractAndSaveOptions(formData, 'invoice');
         const payload = { formData, items, type: 'invoice' };
+        harvestClientProfileFromRecord(payload, false);
         import('@/utils/offlineCache').then(({ upsertReceiptCache }) => {
           upsertReceiptCache({ id: formData.invoiceNo, password: '', data: payload }).catch(() => {});
         });
-        if (formData.invoiceNo) supabase.from('receipts').upsert({
+        if (formData.invoiceNo) {
+          const { error } = await supabase.from('receipts').upsert({
             id: formData.invoiceNo,
             password: '',
             data: payload
-          }).then(({error}) => { if (error) console.error("Supabase Error:", error); });
+          });
+          if (error) {
+            console.error("Supabase Error:", error);
+            setSaveStatus('offline');
+          } else {
+            setSaveStatus('saved');
+          }
+        } else {
+          setSaveStatus('saved');
+        }
 
         lastBackedUpDataRef.current = currentData;
-      } catch (e) {}
+      } catch (e) {
+        setSaveStatus('offline');
+      }
     }, 3000);
 
     return () => clearTimeout(timer);
@@ -235,9 +297,11 @@ function InvoiceContent() {
     });
 
     setIsGenerating(true);
+    setSaveStatus('saving');
     try {
       // 1. Save to offline cache and cloud DB
       const payload = { formData, items, type: 'invoice' };
+      harvestClientProfileFromRecord(payload, true);
       if (formData.invoiceNo) {
         await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
           upsertReceiptCache({ id: formData.invoiceNo, password: '', data: payload }).catch(() => {})
@@ -249,9 +313,15 @@ function InvoiceContent() {
             password: '',
             data: payload
           });
-          if (error) console.error("Supabase Error:", error);
+          if (error) {
+            console.error("Supabase Error:", error);
+            setSaveStatus('offline');
+          } else {
+            setSaveStatus('saved');
+          }
         } catch (cloudErr) {
           console.warn("Supabase unavailable during invoice save:", cloudErr);
+          setSaveStatus('offline');
         }
       }
 
@@ -483,6 +553,7 @@ function InvoiceContent() {
             </button>
             <h2 className="font-bold text-lg tracking-wider">Invoice Editor</h2>
           </div>
+          <SaveStatusBadge status={saveStatus} dark />
         </div>
 
         <div className="p-4 overflow-y-auto flex-1 space-y-4">
@@ -589,6 +660,30 @@ function InvoiceContent() {
                   <Printer size={16} /> 
                   <span className="hidden sm:inline">{isGenerating ? 'Generating PDF...' : isSuccess ? 'Successful' : 'Generate PDF'}</span>
                   <span className="sm:hidden">{isGenerating ? 'Wait...' : isSuccess ? 'Done' : 'Print'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const payload = { formData, items, type: 'invoice' as const };
+                    harvestClientProfileFromRecord(payload, true);
+                    if (formData.invoiceNo) {
+                      await import('@/utils/offlineCache').then(({ upsertReceiptCache }) =>
+                        upsertReceiptCache({ id: formData.invoiceNo, password: '', data: payload }).catch(() => {})
+                      );
+                      try {
+                        await supabase.from('receipts').upsert({ id: formData.invoiceNo, password: '', data: payload });
+                      } catch {}
+                    }
+                    stageReportFromInvoice(formData, items, formData.invoiceNo);
+                    allowNavigationRef.current = true;
+                    router.push('/pas-report/?fromInvoice=1');
+                  }}
+                  disabled={isGenerating}
+                  className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold py-2 px-3 rounded shadow transition-all active:scale-95 flex items-center justify-center gap-1.5 text-xs shrink-0"
+                  title="Create a new Lab Report pre-filled with this invoice's client & tests"
+                >
+                  <FileText size={15} />
+                  <span>Create Report</span>
                 </button>
               </div>
           </div>
